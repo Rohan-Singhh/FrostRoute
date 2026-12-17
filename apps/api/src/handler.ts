@@ -16,7 +16,11 @@ function getApi(): Api {
     const tableName = process.env.TABLE_NAME;
     if (!tableName) throw new Error("TABLE_NAME is not set");
     const client = DynamoDBDocumentClient.from(new DynamoDBClient({}));
-    api = createApi({ repo: new DynamoRunRepo(client, tableName) });
+    api = createApi({
+      repo: new DynamoRunRepo(client, tableName),
+      // Stamped by scripts/deploy.ts from git, so /health reports the code actually running.
+      build: process.env.CODE_VERSION || "unknown",
+    });
   }
   return api;
 }

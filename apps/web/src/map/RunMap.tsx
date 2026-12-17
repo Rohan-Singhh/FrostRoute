@@ -1,0 +1,266 @@
+import { useEffect, useRef, useState } from "react";
+import {
+  Map as MapLibreMap,
+  Marker,
+  NavigationControl,
+  setWorkerUrl,
+  type GeoJSONSource,
+} from "maplibre-gl";
+import "maplibre-gl/dist/maplibre-gl.css";
+// MapLibre finds its worker next to its own module at runtime, a path Vite
+// cannot see once the library is bundled. Emit the worker as an asset instead.
+import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?url";
+
+setWorkerUrl(workerUrl);
+import type { NetworkSnapshot } from "../../../../packages/contracts/src/index";
+import { vehiclePositions } from "../../../../packages/engine/src/index";
+import { minuteNow, type Synced } from "../live";
+import {
+  ROAD_COLOURS,
+  networkBounds,
+  roadFeatures,
+  routeFeatures,
+} from "./layers";
+
+type Status = "loading" | "ready" | "tiles-failed" | "unsupported";
+
+const PLACE_STYLE: Record<string, string> = {
+  warehouse: "bg-slate-900 text-white",
+  customer: "bg-emerald-600 text-white",
+  hub: "bg-amber-500 text-white",
+};
+
+/**
+ * MapLibre with an inline style: a plain background, an optional raster base
+ * map, and our own road, route, place and truck layers. Places and trucks are
+ * HTML markers, so they need no font or sprite downloads. Loaded lazily, so
+ * the rest of the page does not wait for the map library.
+ */
+export default function RunMap({
+  synced,
+  live,
+}: {
+  synced: Synced;
+  /** State at the current whole minute, for route highlights. */
+  live: NetworkSnapshot;
+}) {
+  const container = useRef<HTMLDivElement>(null);
+  const map = useRef<MapLibreMap | null>(null);
+  const latest = useRef(synced);
+  latest.current = synced;
+  const [status, setStatus] = useState<Status>("loading");
+  const runId = synced.run.runId;
+
+  useEffect(() => {
+    let disposed = false;
+    let frame = 0;
+    const trucks = new Map<string, Marker>();
+
+    {
+      if (!container.current) return;
+      const s = latest.current.run.snapshot;
+      let m: MapLibreMap;
+      try {
+        m = new MapLibreMap({
+          container: container.current,
+          bounds: networkBounds(s),
+          fitBoundsOptions: { padding: 56 },
+          attributionControl: { compact: true },
+          style: {
+            version: 8,
+            sources: {
+              basemap: {
+                type: "raster",
+                tiles: ["a", "b", "c", "d"].map(
+                  (sub) =>
+                    `https://${sub}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}.png`,
+                ),
+                tileSize: 256,
+                maxzoom: 18,
+                attribution:
+                  '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors © <a href="https://carto.com/attributions">CARTO</a>',
+              },
+            },
+            layers: [
+              {
+                id: "background",
+                type: "background",
+                paint: { "background-color": "#eef2f6" },
+              },
+              {
+                id: "basemap",
+                type: "raster",
+                source: "basemap",
+                paint: { "raster-opacity": 0.75 },
+              },
+            ],
+          },
+        });
+      } catch {
+        setStatus("unsupported");
+        return;
+      }
+      map.current = m;
+      m.addControl(new NavigationControl({ showCompass: false }));
+
+      m.on("error", (e) => {
+        const sourceId = (e as { sourceId?: string }).sourceId;
+        if (sourceId === "basemap") setStatus("tiles-failed");
+      });
+
+      m.on("load", () => {
+        if (disposed) return;
+        m.addSource("roads", { type: "geojson", data: roadFeatures(s) });
+        m.addSource("routes", {
+          type: "geojson",
+          data: routeFeatures(latest.current.run.snapshot),
+        });
+        // A white casing keeps roads legible on any background.
+        m.addLayer({
+          id: "roads-casing",
+          type: "line",
+          source: "roads",
+          layout: { "line-cap": "round", "line-join": "round" },
+          paint: { "line-color": "#ffffff", "line-width": 7 },
+        });
+        m.addLayer({
+          id: "roads",
+          type: "line",
+          source: "roads",
+          layout: { "line-cap": "round", "line-join": "round" },
+          paint: {
+            "line-color": [
+              "match",
+              ["get", "kind"],
+              "highway",
+              ROAD_COLOURS.highway,
+              "state",
+              ROAD_COLOURS.state,
+              ROAD_COLOURS.city,
+            ],
+            "line-width": ["match", ["get", "kind"], "highway", 4, 3],
+            "line-dasharray": [
+              "match",
+              ["get", "kind"],
+              "state",
+              ["literal", [2, 1.5]],
+              ["literal", [1, 0]],
+            ],
+          },
+        });
+        m.addLayer({
+          id: "routes",
+          type: "line",
+          source: "routes",
+          layout: { "line-cap": "round", "line-join": "round" },
+          paint: {
+            "line-color": [
+              "match",
+              ["get", "status"],
+              "in-transit",
+              "#0284c7",
+              "#a855f7",
+            ],
+            "line-width": 4,
+            "line-opacity": 0.85,
+          },
+        });
+
+        for (const loc of s.locations) {
+          const el = document.createElement("div");
+          el.className = `rounded-md px-1.5 py-0.5 text-[11px] font-medium shadow ${PLACE_STYLE[loc.kind] ?? ""}`;
+          el.textContent = loc.name.split(",")[0] ?? loc.id;
+          el.title = loc.name;
+          new Marker({ element: el, anchor: "bottom", offset: [0, -4] })
+            .setLngLat([loc.lng, loc.lat])
+            .addTo(m);
+        }
+        for (const v of s.vehicles) {
+          const el = document.createElement("div");
+          el.className =
+            "flex h-7 w-7 items-center justify-center rounded-full border-2 border-white bg-sky-600 text-[10px] font-bold text-white shadow-lg";
+          el.textContent = v.id.replace("TRK-", "T");
+          el.title = v.name;
+          el.dataset.vehicle = v.id;
+          trucks.set(
+            v.id,
+            new Marker({ element: el }).setLngLat([0, 0]).addTo(m),
+          );
+        }
+
+        // Positions are computed every frame from the clock, never stored.
+        const draw = () => {
+          const live = latest.current;
+          const minute = minuteNow(live);
+          for (const [id, p] of vehiclePositions(live.run.snapshot, minute)) {
+            trucks.get(id)?.setLngLat(p.lngLat);
+            const el = trucks.get(id)?.getElement();
+            if (el) el.dataset.moving = String(p.shipmentId !== null);
+          }
+          frame = requestAnimationFrame(draw);
+        };
+        draw();
+        setStatus((current) => (current === "loading" ? "ready" : current));
+      });
+    }
+
+    return () => {
+      disposed = true;
+      cancelAnimationFrame(frame);
+      map.current?.remove();
+      map.current = null;
+    };
+  }, [runId]);
+
+  // Refresh route highlights when a shipment departs or arrives.
+  const statusKey = live.shipments.map((x) => `${x.id}:${x.status}`).join();
+  useEffect(() => {
+    const source = map.current?.getSource("routes") as
+      GeoJSONSource | undefined;
+    void source?.setData(routeFeatures(live));
+    // statusKey stands in for `live`: only departures and arrivals change the routes.
+  }, [statusKey, status]);
+
+  return (
+    <section className="overflow-hidden rounded-2xl bg-white shadow-sm">
+      {/* Sized with h-full, not absolute inset-0: MapLibre's CSS sets position: relative on its container. */}
+      <div className="h-[480px]">
+        <div ref={container} className="h-full w-full" data-testid="map" />
+      </div>
+      {status !== "ready" && (
+        <p
+          className="border-b border-slate-100 bg-amber-50 px-4 py-1.5 text-xs text-amber-800"
+          role="status"
+          data-testid="map-status"
+        >
+          {status === "loading" && "Loading map…"}
+          {status === "tiles-failed" &&
+            "Base map tiles unavailable. Roads, places and trucks are drawn from FrostRoute's own data."}
+          {status === "unsupported" &&
+            "This browser cannot draw the map (WebGL is off). The tables below show the same state."}
+        </p>
+      )}
+      <div className="flex flex-wrap gap-4 px-4 py-2 text-xs text-slate-600">
+        <span>
+          <span className="mr-1 inline-block h-1 w-5 bg-slate-600 align-middle" />
+          Highway
+        </span>
+        <span>
+          <span className="mr-1 inline-block h-1 w-5 border-t-2 border-dashed border-slate-400 align-middle" />
+          State road
+        </span>
+        <span>
+          <span className="mr-1 inline-block h-1 w-5 bg-sky-600 align-middle" />
+          Moving shipment
+        </span>
+        <span>
+          <span className="mr-1 inline-block h-1 w-5 bg-purple-500 align-middle" />
+          Planned shipment
+        </span>
+        <span className="ml-auto">
+          {synced.run.snapshot.roads.source.split(".")[0]}.
+        </span>
+      </div>
+    </section>
+  );
+}

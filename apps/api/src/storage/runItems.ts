@@ -1,16 +1,21 @@
 import { z } from "zod";
 import {
+  ClockSchema,
+  HORIZON_MINUTE,
   NetworkSnapshotSchema,
+  RunEventSchema,
   type NetworkSnapshot,
+  type RunEvent,
 } from "../../../../packages/contracts/src/index";
 
 /**
  * One run = one DynamoDB partition, PK=RUN#<id>:
- *   META                      run metadata, token hash, static network (locations, warehouses, SKUs)
+ *   META                      run metadata, token hash, clock, static network (locations, warehouses, SKUs, roads)
  *   VEHICLE#<id>              one vehicle
  *   STOCK#<warehouse>#<sku>   units held at one site
  *   ORDER#<id>                one order
  *   SHIPMENT#<id>             one shipment
+ *   EVENT#<seq, 6 digits>     one entry of the run's history (clock commands, departures, arrivals)
  * Entities sit under `data` so their fields never collide with key attributes.
  * Every item carries expiresAt (epoch seconds) for DynamoDB TTL.
  */
@@ -27,6 +32,11 @@ export const RunMetaSchema = z
     /** SHA-256 hex of the run token. The token itself is never stored. */
     tokenHash: z.string().regex(/^[0-9a-f]{64}$/),
     stateVersion: z.number().int().positive(),
+    clock: ClockSchema,
+    /** Vehicles, stock and shipments are settled up to this simulation minute. */
+    settledMinute: z.number().min(0).max(HORIZON_MINUTE),
+    /** Sequence number of the last stored event. */
+    eventSeq: z.number().int().nonnegative(),
   })
   .strict();
 export type RunMeta = z.infer<typeof RunMetaSchema>;
@@ -34,26 +44,36 @@ export type RunMeta = z.infer<typeof RunMetaSchema>;
 export interface StoredRun {
   meta: RunMeta;
   snapshot: NetworkSnapshot;
+  /** Oldest first. */
+  events: RunEvent[];
 }
 
 export type Item = Record<string, unknown> & { PK: string; SK: string };
 
 export const runPk = (runId: string) => `RUN#${runId}`;
 
-export function runToItems({ meta, snapshot }: StoredRun): Item[] {
+export const eventSk = (seq: number) => `EVENT#${String(seq).padStart(6, "0")}`;
+
+export function metaItem({ meta, snapshot }: StoredRun): Item {
+  return {
+    PK: runPk(meta.runId),
+    SK: "META",
+    expiresAt: meta.expiresAt,
+    meta,
+    network: {
+      locations: snapshot.locations,
+      warehouses: snapshot.warehouses,
+      skus: snapshot.skus,
+      roads: snapshot.roads,
+    },
+  };
+}
+
+/** Items that change as the simulation runs: vehicles, stock, orders and shipments. */
+export function entityItems({ meta, snapshot }: StoredRun): Item[] {
   const PK = runPk(meta.runId);
   const base = { PK, expiresAt: meta.expiresAt };
   return [
-    {
-      ...base,
-      SK: "META",
-      meta,
-      network: {
-        locations: snapshot.locations,
-        warehouses: snapshot.warehouses,
-        skus: snapshot.skus,
-      },
-    },
     ...snapshot.vehicles.map((v) => ({
       ...base,
       SK: `VEHICLE#${v.id}`,
@@ -71,6 +91,19 @@ export function runToItems({ meta, snapshot }: StoredRun): Item[] {
       data: x,
     })),
   ];
+}
+
+export function eventItems(run: StoredRun, events = run.events): Item[] {
+  return events.map((e) => ({
+    PK: runPk(run.meta.runId),
+    SK: eventSk(e.seq),
+    expiresAt: run.meta.expiresAt,
+    data: e,
+  }));
+}
+
+export function runToItems(run: StoredRun): Item[] {
+  return [metaItem(run), ...entityItems(run), ...eventItems(run)];
 }
 
 export class CorruptRunError extends Error {
@@ -101,11 +134,14 @@ export function itemsToRun(
     stock: pick("STOCK#"),
     orders: pick("ORDER#"),
     shipments: pick("SHIPMENT#"),
+    roads: network.roads,
   });
   if (!parsed.success) throw new CorruptRunError(runId, parsed.error.message);
   const parsedMeta = RunMetaSchema.safeParse(meta.meta);
   if (!parsedMeta.success) {
     throw new CorruptRunError(runId, parsedMeta.error.message);
   }
-  return { meta: parsedMeta.data, snapshot: parsed.data };
+  const events = RunEventSchema.array().safeParse(pick("EVENT#"));
+  if (!events.success) throw new CorruptRunError(runId, events.error.message);
+  return { meta: parsedMeta.data, snapshot: parsed.data, events: events.data };
 }

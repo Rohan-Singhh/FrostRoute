@@ -1,5 +1,13 @@
 import type { ReactNode } from "react";
-import type { RunView } from "../../../../packages/contracts/src/index";
+import type {
+  InventorySummary,
+  NetworkSnapshot,
+  RunView,
+} from "../../../../packages/contracts/src/index";
+import {
+  arrivalMinutes,
+  vehiclePositions,
+} from "../../../../packages/engine/src/index";
 import { clockAt, kg, pct, rupees } from "../format";
 
 function Section(props: { title: string; note?: string; children: ReactNode }) {
@@ -64,9 +72,25 @@ const Pill = (props: {
   );
 };
 
-export function NetworkPanel({ run }: { run: RunView }) {
-  const s = run.snapshot;
-  const name = new Map(s.locations.map((l) => [l.id, l.name]));
+/** Tables of the live state: the settled run advanced to the current minute. */
+export function NetworkPanel({
+  run,
+  snapshot: s,
+  inventory,
+  minute,
+}: {
+  run: RunView;
+  snapshot: NetworkSnapshot;
+  inventory: InventorySummary[];
+  minute: number;
+}) {
+  const name = new Map(
+    [...s.locations, ...s.roads.junctions].map((l) => [l.id, l.name]),
+  );
+  const short = (id: string) => (name.get(id) ?? id).split(",")[0];
+  const roads = new Map(s.roads.edges.map((e) => [e.id, e]));
+  const positions = vehiclePositions(s, minute);
+  const arrivals = arrivalMinutes(s);
   const sku = new Map(s.skus.map((k) => [k.id, k]));
   const at = (minute: number) => clockAt(minute, run.clockStartLabel);
 
@@ -99,7 +123,7 @@ export function NetworkPanel({ run }: { run: RunView }) {
             "Delivered",
             "Total",
           ]}
-          rows={run.inventory.map((i) => [
+          rows={inventory.map((i) => [
             sku.get(i.skuId)?.name ?? i.skuId,
             i.available,
             i.reserved,
@@ -153,15 +177,20 @@ export function NetworkPanel({ run }: { run: RunView }) {
         >
           <Table
             testId="vehicles"
-            head={["Truck", "Status", "Last location", "Load", "Volume"]}
+            head={["Truck", "Status", "Where", "Load", "Volume"]}
             rows={s.vehicles.map((v) => {
               const load = vehicleLoad(v.id);
+              const p = positions.get(v.id);
+              const road = p?.edgeId ? roads.get(p.edgeId) : undefined;
+              const moving = p?.shipmentId != null;
               return [
                 v.name,
-                <Pill key="s" tone={v.status === "en-route" ? "sky" : "slate"}>
-                  {v.status}
+                <Pill key="s" tone={moving ? "sky" : "slate"}>
+                  {moving ? "en-route" : "idle"}
                 </Pill>,
-                name.get(v.locationId) ?? v.locationId,
+                moving && road && p?.arriveMinute != null
+                  ? `${road.name}, arriving ${at(p.arriveMinute)}`
+                  : `At ${name.get(p?.atNode ?? v.locationId) ?? v.locationId}`,
                 `${kg(load.grams)} / ${kg(v.capacityGrams)} (${pct(load.grams, v.capacityGrams)})`,
                 `${load.litres.toLocaleString("en-IN")} / ${v.capacityLitres.toLocaleString("en-IN")} L`,
               ];
@@ -180,6 +209,7 @@ export function NetworkPanel({ run }: { run: RunView }) {
             "Window",
             "Deadline",
             "Late penalty",
+            "Delivery",
             "Shipments",
           ]}
           rows={s.orders.map((o) => [
@@ -192,6 +222,25 @@ export function NetworkPanel({ run }: { run: RunView }) {
             `${at(o.earliestMinute)}–${at(o.deadlineMinute)}`,
             o.deadlineType,
             `${rupees(o.latePenaltyPaisePerHour)}/h`,
+            (() => {
+              const mine = s.shipments.filter((x) => x.orderId === o.id);
+              const last = Math.max(
+                ...mine.map((x) => arrivals.get(x.id) ?? Infinity),
+              );
+              if (!mine.length || !Number.isFinite(last)) return "Not planned";
+              const done = mine.every((x) => x.status === "delivered");
+              const late = last > o.deadlineMinute;
+              return (
+                <span key="d" className="flex items-center gap-1">
+                  {done ? "Delivered" : "ETA"} {at(last)}
+                  <Pill tone={late ? "amber" : "emerald"}>
+                    {late
+                      ? `${last - o.deadlineMinute} min late`
+                      : `${o.deadlineMinute - last} min spare`}
+                  </Pill>
+                </span>
+              );
+            })(),
             <span key="x" className="flex flex-wrap gap-1">
               {s.shipments
                 .filter((x) => x.orderId === o.id)
@@ -206,8 +255,8 @@ export function NetworkPanel({ run }: { run: RunView }) {
                           : "slate"
                     }
                   >
-                    {x.id}: {x.quantity} {x.originId}→{x.destinationId} on{" "}
-                    {x.vehicleId} · {x.status}
+                    {x.id}: {x.quantity} {short(x.originId)}→
+                    {short(x.destinationId)} on {x.vehicleId} · {x.status}
                   </Pill>
                 ))}
             </span>,

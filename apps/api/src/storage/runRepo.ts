@@ -9,7 +9,15 @@ import {
   type StorageKind,
   type VersionRecord,
 } from "../../../../packages/contracts/src/index";
-import { itemsToRun, runPk, runToItems, type StoredRun } from "./runItems";
+import {
+  entityItems,
+  eventItems,
+  itemsToRun,
+  metaItem,
+  runPk,
+  runToItems,
+  type StoredRun,
+} from "./runItems";
 
 /** Keys of the seeded version record. */
 export const VERSION_KEY = { PK: "SYSTEM", SK: "VERSION" } as const;
@@ -33,6 +41,33 @@ export class RunLimitError extends Error {
   }
 }
 
+/** The run changed since the caller read it. Re-read and retry. */
+export class ConflictError extends Error {
+  constructor(runId: string) {
+    super(`Run ${runId} was changed by another request`);
+    this.name = "ConflictError";
+  }
+}
+
+/** DynamoDB transactions accept at most 100 operations. */
+export const MAX_TRANSACTION_OPS = 100;
+
+/**
+ * What a state change writes: META always (it carries the version check),
+ * entities whose stored form changed, deletions, and new events.
+ */
+export function stateChanges(previous: StoredRun, next: StoredRun) {
+  const before = new Map(
+    entityItems(previous).map((i) => [i.SK, JSON.stringify(i)]),
+  );
+  const after = entityItems(next);
+  const afterKeys = new Set(after.map((i) => i.SK));
+  const puts = after.filter((i) => before.get(i.SK) !== JSON.stringify(i));
+  const deletes = [...before.keys()].filter((sk) => !afterKeys.has(sk));
+  const newEvents = next.events.filter((e) => e.seq > previous.meta.eventSeq);
+  return { puts, deletes, events: eventItems(next, newEvents) };
+}
+
 /** Caps how many runs one UTC day may create. The counter lives in the same transaction as the run. */
 export interface RunQuota {
   day: string; // YYYY-MM-DD
@@ -50,6 +85,11 @@ export interface RunRepo {
   createRun(run: StoredRun, quota: RunQuota): Promise<void>;
   /** Returns null when no such run is stored. */
   getRun(runId: string): Promise<StoredRun | null>;
+  /**
+   * Replaces `previous` with `next` atomically, only if the stored run is still
+   * at previous.meta.stateVersion. Throws ConflictError otherwise.
+   */
+  saveRun(previous: StoredRun, next: StoredRun): Promise<void>;
 }
 
 /** In-process storage for local development and tests. */
@@ -82,6 +122,14 @@ export class MemoryRunRepo implements RunRepo {
   async getRun(runId: string): Promise<StoredRun | null> {
     const run = this.runs.get(runId);
     return run ? structuredClone(run) : null;
+  }
+
+  async saveRun(previous: StoredRun, next: StoredRun): Promise<void> {
+    const stored = this.runs.get(previous.meta.runId);
+    if (!stored || stored.meta.stateVersion !== previous.meta.stateVersion) {
+      throw new ConflictError(previous.meta.runId);
+    }
+    this.runs.set(next.meta.runId, structuredClone(next));
   }
 }
 
@@ -179,5 +227,59 @@ export class DynamoRunRepo implements RunRepo {
       ExclusiveStartKey = page.LastEvaluatedKey;
     } while (ExclusiveStartKey);
     return itemsToRun(runId, items);
+  }
+
+  async saveRun(previous: StoredRun, next: StoredRun): Promise<void> {
+    const { puts, deletes, events } = stateChanges(previous, next);
+    const ops = 1 + puts.length + deletes.length + events.length;
+    if (ops > MAX_TRANSACTION_OPS) {
+      throw new Error(
+        `State change needs ${ops} writes; one transaction holds ${MAX_TRANSACTION_OPS}`,
+      );
+    }
+    const PK = runPk(next.meta.runId);
+    try {
+      await this.client.send(
+        new TransactWriteCommand({
+          TransactItems: [
+            {
+              // Index 0: optimistic lock. Fails the whole change if anyone else wrote first.
+              Put: {
+                TableName: this.tableName,
+                Item: metaItem(next),
+                ConditionExpression: "#meta.#version = :expected",
+                ExpressionAttributeNames: {
+                  "#meta": "meta",
+                  "#version": "stateVersion",
+                },
+                ExpressionAttributeValues: {
+                  ":expected": previous.meta.stateVersion,
+                },
+              },
+            },
+            ...puts.map((Item) => ({
+              Put: { TableName: this.tableName, Item },
+            })),
+            ...deletes.map((SK) => ({
+              Delete: { TableName: this.tableName, Key: { PK, SK } },
+            })),
+            ...events.map((Item) => ({
+              Put: {
+                TableName: this.tableName,
+                Item,
+                ConditionExpression: "attribute_not_exists(PK)",
+              },
+            })),
+          ],
+        }),
+      );
+    } catch (error) {
+      const reasons = (error as { CancellationReasons?: { Code?: string }[] })
+        .CancellationReasons;
+      if (reasons?.some((r) => r.Code === "ConditionalCheckFailed")) {
+        throw new ConflictError(next.meta.runId);
+      }
+      throw error;
+    }
   }
 }

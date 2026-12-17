@@ -1,0 +1,83 @@
+import type {
+  NetworkSnapshot,
+  RunView,
+} from "../../../../packages/contracts/src/index";
+import type { MovementEvent } from "../../../../packages/engine/src/index";
+import { clockAt } from "../format";
+
+interface Line {
+  key: string;
+  minute: number;
+  text: string;
+}
+
+/**
+ * The run's history, newest first: stored events plus movements that have
+ * happened on the clock since the last command and are saved with the next one.
+ */
+export function EventLog({
+  run,
+  live,
+  pending,
+}: {
+  run: RunView;
+  live: NetworkSnapshot;
+  pending: MovementEvent[];
+}) {
+  const name = new Map(live.locations.map((l) => [l.id, l.name.split(",")[0]]));
+  const qty = new Map(live.shipments.map((x) => [x.id, x.quantity]));
+  const movement = (e: {
+    kind: string;
+    shipmentId?: string;
+    vehicleId?: string;
+    locationId?: string;
+  }) =>
+    `${e.vehicleId} ${e.kind === "departed" ? "left" : "reached"} ${name.get(e.locationId ?? "") ?? e.locationId} with ${e.shipmentId} (${qty.get(e.shipmentId ?? "") ?? "?"} units)`;
+
+  const lines: Line[] = [
+    ...run.events.map((e) => ({
+      key: `s${e.seq}`,
+      minute: e.minute,
+      text:
+        e.kind === "departed" || e.kind === "arrived"
+          ? movement(e)
+          : e.kind === "speed"
+            ? `Speed set to ${e.speed} min/s`
+            : e.kind === "reset"
+              ? "Run reset to the starting state"
+              : e.kind === "play"
+                ? "Clock started"
+                : "Clock paused",
+    })),
+    ...pending.map((e, i) => ({
+      key: `p${i}`,
+      minute: e.minute,
+      text: movement(e),
+    })),
+  ].reverse();
+
+  return (
+    <section className="rounded-2xl bg-white p-5 shadow-sm">
+      <h2 className="text-lg font-semibold">Event log</h2>
+      {lines.length === 0 ? (
+        <p className="mt-2 text-sm text-slate-500">
+          Nothing yet. Press Play to start the clock.
+        </p>
+      ) : (
+        <ol
+          className="mt-3 max-h-56 space-y-1 overflow-y-auto text-sm"
+          data-testid="events"
+        >
+          {lines.map((l) => (
+            <li key={l.key} className="flex gap-3">
+              <span className="w-24 shrink-0 text-slate-500 tabular-nums">
+                {clockAt(Math.floor(l.minute), run.clockStartLabel)}
+              </span>
+              <span>{l.text}</span>
+            </li>
+          ))}
+        </ol>
+      )}
+    </section>
+  );
+}

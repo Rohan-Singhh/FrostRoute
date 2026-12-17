@@ -21,6 +21,8 @@ export const UnavailableReasonSchema = z.enum([
 export type UnavailableReason = z.infer<typeof UnavailableReasonSchema>;
 
 const requestId = z.string().min(1);
+/** The code actually running: a git commit stamped at deploy, or "local". */
+const build = z.string().min(1).max(64);
 
 export const HealthOkSchema = z
   .object({
@@ -28,6 +30,7 @@ export const HealthOkSchema = z
     status: z.literal("ok"),
     version: VersionRecordSchema.shape.version,
     seededAt: VersionRecordSchema.shape.seededAt,
+    build,
     storage: StorageKindSchema,
     requestId,
   })
@@ -38,6 +41,7 @@ export const HealthUnavailableSchema = z
     service: z.literal("frostroute"),
     status: z.literal("unavailable"),
     reason: UnavailableReasonSchema,
+    build,
     storage: StorageKindSchema,
     requestId,
   })
@@ -59,6 +63,7 @@ export const ApiErrorSchema = z
           "unauthorized",
           "forbidden",
           "not-found",
+          "conflict",
           "method-not-allowed",
           "run-limit",
           "internal",

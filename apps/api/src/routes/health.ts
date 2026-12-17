@@ -10,6 +10,7 @@ export async function getHealth(
   repo: RunRepo,
   requestId: string,
   logger: Logger,
+  build: string,
 ): Promise<RouteResult> {
   const unavailable = (reason: UnavailableReason): RouteResult => ({
     statusCode: 503,
@@ -17,6 +18,7 @@ export async function getHealth(
       service: "frostroute",
       status: "unavailable",
       reason,
+      build,
       storage: repo.kind,
       requestId,
     } satisfies Health),
@@ -32,6 +34,7 @@ export async function getHealth(
         status: "ok",
         version: record.version,
         seededAt: record.seededAt,
+        build,
         storage: repo.kind,
         requestId,
       } satisfies Health),

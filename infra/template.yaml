@@ -12,6 +12,11 @@ Parameters:
     Type: String
     Default: ""
     Description: Email for the monthly cost alert. Leave empty to skip the budget.
+  CodeVersion:
+    Type: String
+    Default: unknown
+    AllowedPattern: "^[A-Za-z0-9.-]{1,64}$"
+    Description: Git commit of the deployed code, reported by /health. Set by scripts/deploy.ts.
 
 Conditions:
   HasWebOrigin: !Not [!Equals [!Ref WebOrigin, ""]]
@@ -82,10 +87,11 @@ Resources:
       Environment:
         Variables:
           TABLE_NAME: !Ref RunsTable
+          CODE_VERSION: !Ref CodeVersion
           NODE_OPTIONS: --enable-source-maps
       Policies:
         # Only the actions the API uses, on this one table. TransactWriteItems is
-        # authorised per item through PutItem, UpdateItem and ConditionCheckItem.
+        # authorised per item through PutItem, UpdateItem, DeleteItem and ConditionCheckItem.
         - Statement:
             - Effect: Allow
               Action:
@@ -93,6 +99,7 @@ Resources:
                 - dynamodb:Query
                 - dynamodb:PutItem
                 - dynamodb:UpdateItem
+                - dynamodb:DeleteItem
                 - dynamodb:ConditionCheckItem
               Resource: !GetAtt RunsTable.Arn
       Events:

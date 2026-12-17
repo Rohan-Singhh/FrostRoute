@@ -33,6 +33,7 @@ describe("GET /health", () => {
       status: "ok",
       version: "cp02-test",
       seededAt: seeded.seededAt,
+      build: "local",
       storage: "memory",
       requestId: "req-1",
     });

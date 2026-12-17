@@ -1,5 +1,6 @@
 import {
   ApiErrorSchema,
+  type ClockCommand,
   CreatedRunSchema,
   HealthSchema,
   RUN_TOKEN_HEADER,
@@ -92,6 +93,50 @@ export async function getRun(
         signal,
       },
     );
+    if (response.status === 403 || response.status === 404) {
+      return { kind: "gone", detail: await readError(response) };
+    }
+    if (response.status !== 200) {
+      return { kind: "error", detail: await readError(response) };
+    }
+    const parsed = RunViewSchema.safeParse(await response.json());
+    return parsed.success
+      ? { kind: "run", run: parsed.data }
+      : { kind: "error", detail: "Unexpected response" };
+  } catch (error) {
+    return {
+      kind: "error",
+      detail: error instanceof Error ? error.message : "Network error",
+    };
+  }
+}
+
+export type CommandResult =
+  | RunResult
+  /** Another tab or request changed the run first. Reload and retry. */
+  | { kind: "conflict"; detail: string };
+
+/** POST /runs/{id}/clock. */
+export async function sendClock(
+  runId: string,
+  token: string,
+  command: ClockCommand,
+): Promise<CommandResult> {
+  try {
+    const response = await fetch(
+      `${apiBase}/runs/${encodeURIComponent(runId)}/clock`,
+      {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          [RUN_TOKEN_HEADER]: token,
+        },
+        body: JSON.stringify(command),
+      },
+    );
+    if (response.status === 409) {
+      return { kind: "conflict", detail: await readError(response) };
+    }
     if (response.status === 403 || response.status === 404) {
       return { kind: "gone", detail: await readError(response) };
     }

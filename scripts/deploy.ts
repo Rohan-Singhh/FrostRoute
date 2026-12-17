@@ -3,6 +3,7 @@
 //   node scripts/deploy.ts --alert-email you@example.com --web-origin https://main.xxxx.amplifyapp.com
 // (Pass flags through node directly: PowerShell breaks `npm run deploy -- --flag`.)
 // Omitted parameters keep their currently deployed values. Nothing personal is stored in the repo.
+import { spawnSync } from "node:child_process";
 import {
   DEFAULT_STACK,
   cli,
@@ -40,6 +41,13 @@ const alertEmail = (
   ""
 ).trim();
 
+// The commit being deployed, marked -dirty when the working tree has uncommitted changes.
+const git = (args: string[]) =>
+  spawnSync("git", args, { encoding: "utf8" }).stdout?.trim() ?? "";
+const sha = git(["rev-parse", "--short", "HEAD"]);
+const dirty = git(["status", "--porcelain"]) !== "";
+const codeVersion = sha ? `git-${sha}${dirty ? "-dirty" : ""}` : "unknown";
+
 console.log(`
 Account : ${identity.Account}
 Caller  : ${identity.Arn}
@@ -47,6 +55,7 @@ Region  : ${awsRegion}
 Stack   : ${stack} (${existing ? existing.status : "new"})
 CORS    : ${webOrigin || "(no hosted origin yet)"} + http://localhost:5173
 Budget  : ${alertEmail ? "US$5 monthly alert to the given email" : "skipped (no --alert-email)"}
+Code    : ${codeVersion}
 `);
 
 runInteractive("npm", ["run", "build:api"]);
@@ -54,6 +63,7 @@ runInteractive("npm", ["run", "build:api"]);
 const overrides = [
   webOrigin && `WebOrigin=${webOrigin}`,
   alertEmail && `AlertEmail=${alertEmail}`,
+  `CodeVersion=${codeVersion}`,
 ].filter(Boolean) as string[];
 
 runInteractive("sam", [
@@ -82,5 +92,5 @@ Deployed ${stack}.
   API URL : ${outputs.ApiUrl ?? "?"}
   Table   : ${outputs.TableName ?? "?"}
   Logs    : ${outputs.LogGroupName ?? "?"}
-Next: node scripts/smoke.ts --expect unavailable, then npm run seed and npm run smoke
+Next: npm run smoke (on a brand-new stack, run npm run seed first)
 `);

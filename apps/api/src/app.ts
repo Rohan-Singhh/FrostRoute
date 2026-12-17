@@ -5,6 +5,7 @@ import {
 import { getHealth } from "./routes/health";
 import {
   DEFAULT_RUNS_PER_DAY,
+  clockCommand,
   createRun,
   getRun,
   type RunDeps,
@@ -57,8 +58,11 @@ export function createApi(deps: {
   runsPerDay?: number;
   newRunId?: () => string;
   newToken?: () => string;
+  /** The code version reported by /health. */
+  build?: string;
 }) {
   const logger = deps.logger ?? console;
+  const build = deps.build ?? "local";
   const runDeps: RunDeps = {
     repo: deps.repo,
     logger,
@@ -71,11 +75,20 @@ export function createApi(deps: {
   const routes: { pattern: RegExp; methods: Record<string, Handler> }[] = [
     {
       pattern: /^\/health$/,
-      methods: { GET: (req) => getHealth(deps.repo, req.requestId, logger) },
+      methods: {
+        GET: (req) => getHealth(deps.repo, req.requestId, logger, build),
+      },
     },
     {
       pattern: /^\/runs$/,
       methods: { POST: (req, _p, error) => createRun(runDeps, req, error) },
+    },
+    {
+      pattern: /^\/runs\/([^/]+)\/clock$/,
+      methods: {
+        POST: (req, [runId], error) =>
+          clockCommand(runDeps, req, runId ?? "", error),
+      },
     },
     {
       pattern: /^\/runs\/([^/]+)$/,

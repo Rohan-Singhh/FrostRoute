@@ -1,21 +1,27 @@
-import { useCallback, useEffect, useState } from "react";
-import type { RunView } from "../../../packages/contracts/src/index";
+import { Suspense, lazy, useCallback, useEffect, useState } from "react";
 import {
   apiBase,
   createRun,
   fetchHealth,
   getRun,
+  sendClock,
   type HealthResult,
 } from "./api";
-import { forgetRun, loadSavedRun, saveRun } from "./runStore";
+import { forgetRun, loadSavedRun, saveRun, type SavedRun } from "./runStore";
 import { NetworkPanel } from "./panels/NetworkPanel";
+import { EventLog } from "./panels/EventLog";
+import { RunControls, type Command } from "./RunControls";
+import { sync, useLiveState, useWholeMinute, type Synced } from "./live";
+
+// The map library is large; load it after the rest of the page.
+const RunMap = lazy(() => import("./map/RunMap"));
 
 const FIXTURE = "winter-corridor";
 
 type RunState =
   | { kind: "loading" }
   | { kind: "none"; notice?: string }
-  | { kind: "ready"; run: RunView }
+  | { kind: "ready"; synced: Synced; saved: SavedRun; notice?: string }
   | { kind: "error"; detail: string };
 
 function HealthChip() {
@@ -31,8 +37,8 @@ function HealthChip() {
   const ok = health?.kind === "health" && health.health.status === "ok";
   const label = !health
     ? "Checking API"
-    : ok && health.kind === "health"
-      ? `API connected · ${health.health.storage}`
+    : health.kind === "health" && ok
+      ? `API connected · ${health.health.storage} · ${health.health.build}`
       : "API unavailable";
   return (
     <span
@@ -51,17 +57,88 @@ function HealthChip() {
   );
 }
 
+function RunScreen(props: {
+  synced: Synced;
+  notice?: string;
+  busy: boolean;
+  onCommand: (c: Command) => void;
+  onNewRun: () => void;
+}) {
+  const { synced } = props;
+  const run = synced.run;
+  const minute = useWholeMinute(synced);
+  const live = useLiveState(run, minute);
+
+  return (
+    <>
+      <section className="mt-6 flex flex-wrap items-start justify-between gap-4 rounded-2xl bg-white p-5 shadow-sm">
+        <div className="min-w-0">
+          <h2 className="text-xl font-semibold">{run.title}</h2>
+          <p className="mt-1 text-xs text-slate-500">
+            Run <code data-testid="run-id">{run.runId}</code> · expires{" "}
+            {new Date(run.expiresAt).toLocaleString()}
+          </p>
+          <p className="mt-2 max-w-3xl text-xs text-slate-600">
+            <span className="mr-1 rounded bg-amber-100 px-1.5 py-0.5 font-medium text-amber-800">
+              Simulated
+            </span>
+            {run.provenance}
+          </p>
+        </div>
+        <button
+          className="cursor-pointer rounded-lg border border-slate-300 px-3 py-1.5 text-sm disabled:opacity-50"
+          disabled={props.busy}
+          onClick={props.onNewRun}
+        >
+          New run
+        </button>
+      </section>
+
+      <div className="mt-5 grid min-w-0 gap-5">
+        <RunControls
+          run={run}
+          minute={minute}
+          busy={props.busy}
+          onCommand={props.onCommand}
+        />
+        {props.notice && (
+          <p role="alert" className="text-sm text-amber-700">
+            {props.notice}
+          </p>
+        )}
+        <Suspense
+          fallback={
+            <div className="h-[460px] rounded-2xl bg-white p-4 text-sm text-slate-500 shadow-sm">
+              Loading map…
+            </div>
+          }
+        >
+          <RunMap synced={synced} live={live.snapshot} />
+        </Suspense>
+        <EventLog run={run} live={live.snapshot} pending={live.pending} />
+        <NetworkPanel
+          run={run}
+          snapshot={live.snapshot}
+          inventory={live.inventory}
+          minute={minute}
+        />
+      </div>
+    </>
+  );
+}
+
 export default function App() {
   const [state, setState] = useState<RunState>({ kind: "loading" });
   const [busy, setBusy] = useState(false);
 
-  const open = useCallback(async (signal: AbortSignal) => {
+  const open = useCallback(async (signal: AbortSignal, notice?: string) => {
     const saved = loadSavedRun();
     if (!saved) return setState({ kind: "none" });
     const result = await getRun(saved.runId, saved.token, signal);
     if (signal.aborted) return;
-    if (result.kind === "run") setState({ kind: "ready", run: result.run });
-    else if (result.kind === "gone") {
+    if (result.kind === "run") {
+      setState({ kind: "ready", synced: sync(result.run), saved, notice });
+    } else if (result.kind === "gone") {
       forgetRun();
       setState({
         kind: "none",
@@ -80,10 +157,39 @@ export default function App() {
     setBusy(true);
     const result = await createRun(FIXTURE);
     setBusy(false);
-    if (result.kind === "error")
+    if (result.kind === "error") {
       return setState({ kind: "error", detail: result.detail });
-    saveRun({ runId: result.created.run.runId, token: result.created.token });
-    setState({ kind: "ready", run: result.created.run });
+    }
+    const saved = {
+      runId: result.created.run.runId,
+      token: result.created.token,
+    };
+    saveRun(saved);
+    setState({ kind: "ready", synced: sync(result.created.run), saved });
+  }
+
+  async function command(c: Command) {
+    if (state.kind !== "ready") return;
+    setBusy(true);
+    const result = await sendClock(state.saved.runId, state.saved.token, {
+      ...c,
+      expectedVersion: state.synced.run.stateVersion,
+    });
+    setBusy(false);
+    if (result.kind === "run") {
+      setState({ ...state, synced: sync(result.run), notice: undefined });
+    } else if (result.kind === "conflict") {
+      // Another tab moved the run on: show its state and let the user retry.
+      await open(
+        new AbortController().signal,
+        "This run changed in another tab. Showing the latest state; try again.",
+      );
+    } else if (result.kind === "gone") {
+      forgetRun();
+      setState({ kind: "none", notice: result.detail });
+    } else {
+      setState({ ...state, notice: result.detail });
+    }
   }
 
   return (
@@ -107,8 +213,8 @@ export default function App() {
           <h2 className="text-xl font-semibold">Start a demo run</h2>
           <p className="mt-2 text-sm text-slate-600">
             A run is your own copy of a synthetic logistics network: warehouses,
-            trucks, stock and orders. Nobody else can see or change it, and it
-            expires after 24 hours.
+            trucks, stock and orders on a winter road map. Nobody else can see
+            or change it, and it expires after 24 hours.
           </p>
           {state.kind === "none" && state.notice && (
             <p className="mt-3 text-sm text-amber-700">{state.notice}</p>
@@ -129,38 +235,16 @@ export default function App() {
       )}
 
       {state.kind === "ready" && (
-        <>
-          <section className="mt-6 flex flex-wrap items-start justify-between gap-4 rounded-2xl bg-white p-5 shadow-sm">
-            <div className="min-w-0">
-              <h2 className="text-xl font-semibold">{state.run.title}</h2>
-              <p className="mt-1 text-xs text-slate-500">
-                Run <code data-testid="run-id">{state.run.runId}</code> · state
-                v{state.run.stateVersion} · expires{" "}
-                {new Date(state.run.expiresAt).toLocaleString()} · clock starts{" "}
-                {state.run.clockStartLabel}
-              </p>
-              <p className="mt-2 max-w-3xl text-xs text-slate-600">
-                <span className="mr-1 rounded bg-amber-100 px-1.5 py-0.5 font-medium text-amber-800">
-                  Simulated
-                </span>
-                {state.run.provenance}
-              </p>
-            </div>
-            <button
-              className="cursor-pointer rounded-lg border border-slate-300 px-3 py-1.5 text-sm disabled:opacity-50"
-              disabled={busy}
-              onClick={() => {
-                forgetRun();
-                void startRun();
-              }}
-            >
-              New run
-            </button>
-          </section>
-          <div className="mt-5 min-w-0">
-            <NetworkPanel run={state.run} />
-          </div>
-        </>
+        <RunScreen
+          synced={state.synced}
+          notice={state.notice}
+          busy={busy}
+          onCommand={(c) => void command(c)}
+          onNewRun={() => {
+            forgetRun();
+            void startRun();
+          }}
+        />
       )}
     </main>
   );

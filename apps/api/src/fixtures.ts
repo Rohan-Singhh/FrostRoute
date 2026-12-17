@@ -4,10 +4,17 @@ import {
 } from "../../../packages/contracts/src/index";
 import { validateNetwork } from "../../../packages/engine/src/index";
 import winterCorridor from "../../../data/network.json";
+import winterRoads from "../../../data/roads.json";
 
-/** Runs can only be created from these. Users never upload network data. */
+/**
+ * Runs can only be created from these. Users never upload network data.
+ * Road geometry lives in its own file so fixtures can share it.
+ */
 const FIXTURES: Record<string, unknown> = {
-  "winter-corridor": winterCorridor,
+  "winter-corridor": {
+    ...winterCorridor,
+    snapshot: { ...winterCorridor.snapshot, roads: winterRoads },
+  },
 };
 
 export const FIXTURE_IDS = Object.keys(FIXTURES);

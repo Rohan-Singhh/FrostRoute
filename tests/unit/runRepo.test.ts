@@ -7,11 +7,13 @@ import {
   TransactWriteCommand,
 } from "@aws-sdk/lib-dynamodb";
 import {
+  ConflictError,
   DynamoRunRepo,
   InvalidRecordError,
   RunLimitError,
   VERSION_KEY,
 } from "../../apps/api/src/storage/runRepo";
+import { applyCommand } from "../../apps/api/src/routes/runs";
 import {
   itemsToRun,
   runToItems,
@@ -101,8 +103,17 @@ function sampleRun(): StoredRun {
       expiresAt: 1797552000,
       tokenHash: "a".repeat(64),
       stateVersion: 1,
+      clock: {
+        anchorMinute: 0,
+        anchorAt: "2026-12-18T00:00:00.000Z",
+        speed: 10,
+        running: false,
+      },
+      settledMinute: 0,
+      eventSeq: 0,
     },
     snapshot: structuredClone(loadFixture("winter-corridor")!.snapshot),
+    events: [],
   };
 }
 
@@ -241,5 +252,87 @@ describe("DynamoRunRepo runs", () => {
       PK: items[4]!.PK,
       SK: items[4]!.SK,
     });
+  });
+});
+
+describe("DynamoRunRepo.saveRun", () => {
+  // Play, then pause 30 s later at 10 min/s: minute 300, SHP-2 departed and arrived.
+  function playedRun() {
+    const start = sampleRun();
+    const playing = applyCommand(
+      start,
+      { action: "play", expectedVersion: 1 },
+      new Date("2026-12-18T00:00:00.000Z"),
+    )!;
+    const paused = applyCommand(
+      playing,
+      { action: "pause", expectedVersion: 2 },
+      new Date("2026-12-18T00:00:30.000Z"),
+    )!;
+    return { playing, paused };
+  }
+
+  it("writes META under a version check, only changed entities, and new events", async () => {
+    const { playing, paused } = playedRun();
+    const client = bareClient();
+    const send = vi
+      .spyOn(client, "send")
+      .mockImplementation(async () => ({}) as never);
+    await new DynamoRunRepo(client, "frostroute-test").saveRun(playing, paused);
+    const ops = (send.mock.calls[0]![0] as TransactWriteCommand).input
+      .TransactItems!;
+
+    expect(ops[0]!.Put).toMatchObject({
+      Item: { SK: "META", meta: { stateVersion: 3, settledMinute: 300 } },
+      ConditionExpression: "#meta.#version = :expected",
+      ExpressionAttributeValues: { ":expected": 2 },
+    });
+    const keys = ops.slice(1).map((o) => o.Put?.Item?.SK);
+    // TRK-3 drove and returned idle elsewhere; WH-B's reservation left; SHP-2 was delivered.
+    // Nothing else changed, so nothing else is written.
+    expect(keys).toEqual([
+      "VEHICLE#TRK-3",
+      "STOCK#WH-B#SKU-BLANKET",
+      "SHIPMENT#SHP-2",
+      "EVENT#000002",
+      "EVENT#000003",
+      "EVENT#000004",
+    ]);
+    for (const event of ops.slice(4)) {
+      expect(event.Put?.ConditionExpression).toBe("attribute_not_exists(PK)");
+    }
+  });
+
+  it("deletes entities that no longer exist", async () => {
+    const { playing } = playedRun();
+    const next = structuredClone(playing);
+    next.snapshot.shipments = next.snapshot.shipments.filter(
+      (x) => x.id !== "SHP-2",
+    );
+    next.meta.stateVersion += 1;
+    const client = bareClient();
+    const send = vi
+      .spyOn(client, "send")
+      .mockImplementation(async () => ({}) as never);
+    await new DynamoRunRepo(client, "frostroute-test").saveRun(playing, next);
+    const ops = (send.mock.calls[0]![0] as TransactWriteCommand).input
+      .TransactItems!;
+    expect(ops.map((o) => o.Delete?.Key?.SK).filter(Boolean)).toEqual([
+      "SHIPMENT#SHP-2",
+    ]);
+  });
+
+  it("maps a failed version check to ConflictError", async () => {
+    const { playing, paused } = playedRun();
+    const client = bareClient();
+    vi.spyOn(client, "send").mockImplementation(async () => {
+      throw Object.assign(new Error("cancelled"), {
+        name: "TransactionCanceledException",
+        CancellationReasons: [{ Code: "ConditionalCheckFailed" }],
+      });
+    });
+    await expect(
+      new DynamoRunRepo(client, "frostroute-test").saveRun(playing, paused),
+    ).rejects.toBeInstanceOf(ConflictError);
   });
 });

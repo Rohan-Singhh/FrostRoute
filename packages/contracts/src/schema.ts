@@ -101,7 +101,7 @@ export const OrderSchema = z
 
 /**
  * A physical movement of units for an order. planned = reserved at the origin,
- * in-transit = on the vehicle, delivered = at the customer.
+ * in-transit = on the vehicle, delivered = at the destination.
  */
 export const ShipmentSchema = z
   .object({
@@ -113,6 +113,51 @@ export const ShipmentSchema = z
     destinationId: id,
     vehicleId: id,
     status: z.enum(["planned", "in-transit", "delivered"]),
+    /** Road edges driven in order, from origin to destination. */
+    route: z.array(id).min(1).max(32),
+    /** Simulation minute the vehicle leaves the origin. */
+    departMinute: minute,
+    /** Set when the shipment arrives. */
+    deliveredMinute: minute.optional(),
+  })
+  .strict();
+
+const lngLat = z.tuple([
+  z.number().min(-180).max(180),
+  z.number().min(-90).max(90),
+]);
+
+/** A road node that is not a business location. */
+export const JunctionSchema = z
+  .object({
+    id,
+    name: z.string().min(1),
+    lat: z.number().min(-90).max(90),
+    lng: z.number().min(-180).max(180),
+  })
+  .strict();
+
+/** A two-way road between two nodes (locations or junctions). */
+export const RoadEdgeSchema = z
+  .object({
+    id,
+    name: z.string().min(1),
+    kind: z.enum(["highway", "state", "city"]),
+    from: id,
+    to: id,
+    lengthMetres: positive,
+    travelMinutes: positive,
+    /** [lng, lat] points from `from` to `to`. */
+    coordinates: z.array(lngLat).min(2).max(200),
+  })
+  .strict();
+
+export const RoadNetworkSchema = z
+  .object({
+    /** Where the geometry came from. Shown to users. */
+    source: z.string().min(1),
+    junctions: z.array(JunctionSchema),
+    edges: z.array(RoadEdgeSchema).min(1),
   })
   .strict();
 
@@ -125,6 +170,7 @@ export const NetworkSnapshotSchema = z
     stock: z.array(StockSchema),
     orders: z.array(OrderSchema),
     shipments: z.array(ShipmentSchema),
+    roads: RoadNetworkSchema,
   })
   .strict();
 
@@ -147,6 +193,9 @@ export type Vehicle = z.infer<typeof VehicleSchema>;
 export type Stock = z.infer<typeof StockSchema>;
 export type Order = z.infer<typeof OrderSchema>;
 export type Shipment = z.infer<typeof ShipmentSchema>;
+export type Junction = z.infer<typeof JunctionSchema>;
+export type RoadEdge = z.infer<typeof RoadEdgeSchema>;
+export type RoadNetwork = z.infer<typeof RoadNetworkSchema>;
 export type NetworkSnapshot = z.infer<typeof NetworkSnapshotSchema>;
 export type Fixture = z.infer<typeof FixtureSchema>;
 
@@ -172,6 +221,59 @@ export const CreateRunRequestSchema = z
   .object({ fixture: z.string().min(1).max(64) })
   .strict();
 
+// ---- Simulation clock ----
+
+/** The simulation covers one day from the fixture's clock start. */
+export const HORIZON_MINUTE = 1440;
+/** Simulation minutes per real second. */
+export const SIM_SPEEDS = [1, 5, 10, 30, 60] as const;
+export const DEFAULT_SIM_SPEED = 10;
+const speed = z.literal(SIM_SPEEDS);
+
+/**
+ * The clock is an anchor, not a ticking counter: at anchorAt it read
+ * anchorMinute, and while running it advances `speed` minutes per second.
+ * Nothing is written while it runs; any reader can compute the minute.
+ */
+export const ClockSchema = z
+  .object({
+    anchorMinute: z.number().min(0).max(HORIZON_MINUTE),
+    anchorAt: z.iso.datetime(),
+    speed,
+    running: z.boolean(),
+  })
+  .strict();
+export type Clock = z.infer<typeof ClockSchema>;
+
+export const RunEventSchema = z
+  .object({
+    seq: positive,
+    kind: z.enum(["play", "pause", "speed", "reset", "departed", "arrived"]),
+    /** Simulation minute the event happened at. */
+    minute: z.number().min(0).max(HORIZON_MINUTE),
+    /** Wall-clock time the server recorded it. */
+    at: z.iso.datetime(),
+    speed: speed.optional(),
+    shipmentId: id.optional(),
+    vehicleId: id.optional(),
+    locationId: id.optional(),
+  })
+  .strict();
+export type RunEvent = z.infer<typeof RunEventSchema>;
+
+export const ClockCommandSchema = z.discriminatedUnion("action", [
+  z
+    .object({
+      action: z.enum(["play", "pause", "reset"]),
+      expectedVersion: positive,
+    })
+    .strict(),
+  z
+    .object({ action: z.literal("speed"), speed, expectedVersion: positive })
+    .strict(),
+]);
+export type ClockCommand = z.infer<typeof ClockCommandSchema>;
+
 export const RunViewSchema = z
   .object({
     runId: z.uuid(),
@@ -182,8 +284,15 @@ export const RunViewSchema = z
     createdAt: z.iso.datetime(),
     expiresAt: z.iso.datetime(),
     stateVersion: positive,
+    /** State below is settled up to this simulation minute; clients advance it locally. */
+    settledMinute: z.number().min(0).max(HORIZON_MINUTE),
+    clock: ClockSchema,
+    horizonMinute: z.literal(HORIZON_MINUTE),
+    /** Server time of this response, so clients can correct their own clock. */
+    serverTime: z.iso.datetime(),
     snapshot: NetworkSnapshotSchema,
     inventory: z.array(InventorySummarySchema),
+    events: z.array(RunEventSchema),
   })
   .strict();
 export type RunView = z.infer<typeof RunViewSchema>;

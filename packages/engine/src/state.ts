@@ -2,6 +2,14 @@ import type {
   InventorySummary,
   NetworkSnapshot,
 } from "../../contracts/src/index";
+import {
+  RouteError,
+  nodePositions,
+  polylineMetres,
+  haversineMetres,
+  routeTimeline,
+  type LngLat,
+} from "./movement";
 
 /**
  * Cross-record rules the Zod schema cannot express. A snapshot with any
@@ -17,7 +25,11 @@ export interface Violation {
     | "vehicle-overloaded"
     | "order-overcommitted"
     | "reservation-shortfall"
-    | "sku-mismatch";
+    | "sku-mismatch"
+    | "road-geometry"
+    | "route-invalid"
+    | "shipment-state"
+    | "vehicle-route-conflict";
   message: string;
 }
 
@@ -35,13 +47,18 @@ export function validateNetwork(s: NetworkSnapshot): Violation[] {
 
   // Unique identities, including one stock row per warehouse and SKU.
   const idSets: [string, string[]][] = [
-    ["location", s.locations.map((l) => l.id)],
     ["warehouse", s.warehouses.map((w) => w.locationId)],
     ["SKU", s.skus.map((k) => k.id)],
     ["vehicle", s.vehicles.map((v) => v.id)],
     ["order", s.orders.map((o) => o.id)],
     ["shipment", s.shipments.map((x) => x.id)],
     ["stock row", s.stock.map((r) => `${r.warehouseId}/${r.skuId}`)],
+    // Locations and junctions share one namespace: both are road nodes.
+    [
+      "road node",
+      [...s.locations.map((l) => l.id), ...s.roads.junctions.map((j) => j.id)],
+    ],
+    ["road", s.roads.edges.map((e) => e.id)],
   ];
   for (const [what, ids] of idSets) {
     for (const d of duplicates(ids))
@@ -76,6 +93,42 @@ export function validateNetwork(s: NetworkSnapshot): Violation[] {
 
   for (const w of s.warehouses) {
     requireKind(w.locationId, ["warehouse"], `Warehouse ${w.locationId}`);
+  }
+
+  // Roads: endpoints are known nodes, geometry starts and ends at them, and the
+  // stated length is plausible for the drawn line (catches typos in hand-made data).
+  const nodes = nodePositions(s);
+  for (const e of s.roads.edges) {
+    const from = nodes.get(e.from);
+    const to = nodes.get(e.to);
+    if (!from || !to) {
+      add(
+        "unknown-reference",
+        `Road ${e.id} joins unknown node ${from ? e.to : e.from}`,
+      );
+      continue;
+    }
+    const first = e.coordinates[0] as LngLat;
+    const last = e.coordinates[e.coordinates.length - 1] as LngLat;
+    if (e.from === e.to) {
+      add("road-geometry", `Road ${e.id} starts and ends at ${e.from}`);
+    }
+    if (
+      haversineMetres(first, from) > 2000 ||
+      haversineMetres(last, to) > 2000
+    ) {
+      add(
+        "road-geometry",
+        `Road ${e.id} geometry does not join ${e.from} and ${e.to}`,
+      );
+    }
+    const drawn = polylineMetres(e.coordinates as LngLat[]);
+    if (e.lengthMetres < drawn * 0.95 || e.lengthMetres > drawn * 1.6) {
+      add(
+        "road-geometry",
+        `Road ${e.id} is ${e.lengthMetres} m but its line is ${Math.round(drawn)} m`,
+      );
+    }
   }
   for (const v of s.vehicles) {
     requireKind(
@@ -143,9 +196,21 @@ export function validateNetwork(s: NetworkSnapshot): Violation[] {
     requireKind(x.originId, ["warehouse", "hub"], `Shipment ${x.id} origin`);
     requireKind(
       x.destinationId,
-      ["customer", "warehouse", "hub"],
+      ["customer", "warehouse"],
       `Shipment ${x.id} destination`,
     );
+    if ((x.status === "delivered") !== (x.deliveredMinute !== undefined)) {
+      add(
+        "shipment-state",
+        `Shipment ${x.id} is ${x.status} ${x.deliveredMinute === undefined ? "without" : "with"} a delivery minute`,
+      );
+    }
+    try {
+      routeTimeline(s, x);
+    } catch (err) {
+      if (!(err instanceof RouteError)) throw err;
+      add("route-invalid", err.message);
+    }
     if (order && order.skuId !== x.skuId) {
       add(
         "sku-mismatch",
@@ -174,6 +239,21 @@ export function validateNetwork(s: NetworkSnapshot): Violation[] {
     if (x.status === "planned") {
       const key = `${x.originId}/${x.skuId}`;
       plannedFrom.set(key, (plannedFrom.get(key) ?? 0) + x.quantity);
+    }
+  }
+
+  // A vehicle is in one place: everything it carries follows one route and departure.
+  const moving = new Map<string, string>();
+  for (const x of s.shipments) {
+    if (x.status !== "in-transit") continue;
+    const trip = `${x.departMinute}:${x.originId}:${x.route.join(",")}`;
+    const seen = moving.get(x.vehicleId);
+    if (seen === undefined) moving.set(x.vehicleId, trip);
+    else if (seen !== trip) {
+      add(
+        "vehicle-route-conflict",
+        `${x.vehicleId} carries in-transit shipments on different routes`,
+      );
     }
   }
 
@@ -212,8 +292,13 @@ export function validateNetwork(s: NetworkSnapshot): Violation[] {
   return out;
 }
 
-/** Per-SKU totals. In-transit and delivered come from shipments, so nothing is counted twice. */
+/**
+ * Per-SKU totals. In-transit and delivered come from shipments, so nothing is
+ * counted twice. A shipment delivered to a warehouse is already in that
+ * warehouse's stock, so it is not counted again as delivered.
+ */
 export function summarizeInventory(s: NetworkSnapshot): InventorySummary[] {
+  const warehouseIds = new Set(s.warehouses.map((w) => w.locationId));
   return s.skus.map((sku) => {
     const rows = s.stock.filter((r) => r.skuId === sku.id);
     const sum = (f: (r: (typeof rows)[number]) => number) =>
@@ -226,7 +311,9 @@ export function summarizeInventory(s: NetworkSnapshot): InventorySummary[] {
       .filter((x) => x.status === "in-transit")
       .reduce((n, x) => n + x.quantity, 0);
     const delivered = moving
-      .filter((x) => x.status === "delivered")
+      .filter(
+        (x) => x.status === "delivered" && !warehouseIds.has(x.destinationId),
+      )
       .reduce((n, x) => n + x.quantity, 0);
     return {
       skuId: sku.id,

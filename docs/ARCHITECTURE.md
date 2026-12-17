@@ -2,7 +2,8 @@
 
 ```
 Browser (Amplify Hosting)
-   │  GET /health, POST /runs, GET /runs/{id}   CORS: hosted origin + localhost:5173
+   │  GET /health, POST /runs, GET /runs/{id}, POST /runs/{id}/clock
+   │  CORS: hosted origin + localhost:5173
    ▼
 API Gateway HTTP API        throttled: 10 req/s, burst 20
    │
@@ -17,13 +18,18 @@ DynamoDB (on demand)        PK/SK keys, TTL on expiresAt, IAM scoped to the one 
 
 - `packages/contracts` — Zod schemas shared by the browser, the API, tests and scripts. Every response is validated against them.
 - `apps/api/src/app.ts` — transport-neutral router. Takes `{ method, path, headers, body, requestId }`, returns status, headers and JSON. Logs one line per request with status and duration.
-- `apps/api/src/routes/runs.ts` — create and open demo runs: token issue and check, expiry, the daily run limit.
+- `apps/api/src/routes/runs.ts` — create and open demo runs (token issue and check, expiry, the daily run limit) and apply clock commands.
 - `apps/api/src/fixtures.ts` — the fixture allowlist. Every fixture is schema-checked and passes `validateNetwork` before a run is created from it.
 - `apps/api/src/handler.ts` — Lambda adapter. Builds the DynamoDB client once per container and uses the Lambda request ID, so the ID shown in the browser matches the log lines.
 - `apps/api/src/storage/runRepo.ts` — the storage boundary. `DynamoRunRepo` for AWS, `MemoryRunRepo` for local development and tests. Routes never import the AWS SDK. `runItems.ts` maps a run to and from its DynamoDB items.
-- `apps/web/vite.config.ts` — runs the same `app.ts` with `MemoryRunRepo` inside the dev server, so local development needs no AWS access.
-- `packages/engine` — deterministic logic with no I/O. `state.ts` holds `validateNetwork` (references, storage classes, capacities, reservations) and the inventory ledger. It receives a snapshot and explicit time, never calls AWS or reads the clock.
-- `data/network.json` — the synthetic winter-corridor fixture.
+- `apps/web/vite.config.ts` — runs the same `app.ts` with `MemoryRunRepo` inside the dev and preview servers, so local development needs no AWS access.
+- `apps/web/src/live.ts` — turns the last saved run into the state shown now, using the same engine code as the API. `map/RunMap.tsx` draws it with MapLibre; it is loaded lazily, so the tables and controls never wait for the map.
+- `packages/engine` — deterministic logic with no I/O. It receives a snapshot and explicit time, never calls AWS or reads the clock.
+  - `state.ts` — `validateNetwork` (references, storage classes, capacities, reservations, road geometry, routes) and the inventory ledger.
+  - `movement.ts` — route timelines and truck positions along road polylines.
+  - `simulate.ts` — `advanceTo(snapshot, minute)`: applies departures and arrivals due by that minute.
+  - `clock.ts` — the simulation minute a clock shows at a given real time.
+- `data/network.json` — the synthetic winter-corridor fixture. `data/roads.json` — its road network (see [assumptions](assumptions.md)).
 - `infra/template.yaml` — SAM stack: HTTP API, Lambda, table, log group (7-day retention) and an optional monthly cost budget.
 - `scripts/` — `deploy`, `seed` and `smoke`. They call the AWS CLI, so they use the same `aws login` session and store nothing.
 
@@ -39,19 +45,28 @@ DynamoDB (on demand)        PK/SK keys, TTL on expiresAt, IAM scoped to the one 
 
 One run is one DynamoDB partition, so a run is read with a single strongly consistent `Query` and never mixes with another run.
 
-| PK         | SK                  | Holds                                                                   |
-| ---------- | ------------------- | ----------------------------------------------------------------------- |
-| `RUN#<id>` | `META`              | Run metadata, token hash, state version, locations, warehouses and SKUs |
-| `RUN#<id>` | `VEHICLE#<id>`      | One truck                                                               |
-| `RUN#<id>` | `STOCK#<wh>#<sku>`  | Available, reserved and stored units of one SKU at one warehouse        |
-| `RUN#<id>` | `ORDER#<id>`        | One customer order                                                      |
-| `RUN#<id>` | `SHIPMENT#<id>`     | One movement of units on a truck                                        |
-| `SYSTEM`   | `RUNS#<yyyy-mm-dd>` | Runs created that UTC day                                               |
+| PK         | SK                  | Holds                                                                 |
+| ---------- | ------------------- | --------------------------------------------------------------------- |
+| `RUN#<id>` | `META`              | Run metadata, token hash, state version, clock, network and roads     |
+| `RUN#<id>` | `VEHICLE#<id>`      | One truck                                                             |
+| `RUN#<id>` | `STOCK#<wh>#<sku>`  | Available, reserved and stored units of one SKU at one warehouse      |
+| `RUN#<id>` | `ORDER#<id>`        | One customer order                                                    |
+| `RUN#<id>` | `SHIPMENT#<id>`     | One movement of units on a truck, with its route and departure minute |
+| `RUN#<id>` | `EVENT#<seq>`       | One entry of the run's event log (clock command, departure, arrival)  |
+| `SYSTEM`   | `RUNS#<yyyy-mm-dd>` | Runs created that UTC day                                             |
 
 - Every item carries `expiresAt` (epoch seconds, 24 h). DynamoDB TTL deletes them eventually; the API also treats an expired run as gone, because TTL can lag by days.
 - Creating a run is one `TransactWriteItems`: increment the day counter under its limit, then put every item with `attribute_not_exists(PK)`. Either the whole run exists or none of it does, and the quota is never consumed by a failed create.
 - Quantities are integers: money in paise, time in simulation minutes from the fixture's clock start, weight in grams, volume in litres.
 - Inventory states are `available`, `reserved` and `stored` at warehouses, plus `inTransit` and `delivered` derived from shipments. Their sum per SKU is the ledger total, which later checkpoints must keep constant.
+
+## Simulation clock
+
+- The clock is stored as an anchor: `{ anchorMinute, anchorAt, speed, running }`. The current minute is `anchorMinute + seconds since anchorAt × speed`, capped at the end of the day (minute 1440). Speed is simulation minutes per real second. Nothing runs on a timer: an idle run costs nothing.
+- `GET /runs/{id}` never writes. It returns the state as last saved (`settledMinute`), the clock and the server's time. The browser runs the same `advanceTo` locally to show the present, correcting its own clock by the server's.
+- A clock command settles the run first: it advances the stored state to the current minute, records the departures and arrivals that happened, then applies the command and re-anchors the clock. `advanceTo` is driven by shipment status, so a delivery is applied exactly once however often the state is settled.
+- Each command is one `TransactWriteItems`: `META` conditioned on `stateVersion = expectedVersion`, plus only the items that changed and the new events. Two tabs sending commands at once: one wins, the other gets `409` and reloads. A transaction holds at most 100 items, which the fixture stays well under.
+- Reset reloads the fixture as of the deployed code and keeps the event log, so the reset itself is on record.
 
 ## Run tokens
 
@@ -65,9 +80,10 @@ One run is one DynamoDB partition, so a run is read with a single strongly consi
 - **The AWS SDK is bundled** into the Lambda instead of using the runtime's copy, so the deployed code runs the exact version the tests ran.
 - **CORS is enforced by API Gateway**, not the Lambda. API Gateway adds the CORS headers, and only for allowed origins. Because the catch-all `ANY /{proxy+}` route also matches `OPTIONS`, preflight requests do reach the Lambda, which answers `204` on API paths without reading storage; browsers cache the result for 10 minutes (`MaxAge: 600`).
 - **The cost budget excludes credits**, so it reports real usage even while free-plan credits cover the bill.
+- **The map draws our own data.** Roads, places and trucks come from the run, not from a tile service, so the map stays correct if the base-map tiles fail to load. Only the faded background map is fetched from CARTO.
+- **The deployed build is stamped with its commit**, so `/health` answers "which code is running" directly. The version record answers a different question: which data was seeded.
 
 ## Next checkpoints
 
-1. A replayable map with a controllable simulation clock.
-2. Fog disruptions, costed recovery options, warehouse substitution and passing-truck pickup in the engine.
-3. Transactional approval with conflict handling, and a seeded benchmark against baseline policies.
+1. Fog disruptions, costed recovery options, warehouse substitution and passing-truck pickup in the engine.
+2. Transactional approval with conflict handling, and a seeded benchmark against baseline policies.

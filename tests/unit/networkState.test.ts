@@ -149,4 +149,57 @@ describe("network rules", () => {
     s.shipments[0]!.skuId = "SKU-OTHER";
     expect(rules(s)).toContain("sku-mismatch");
   });
+
+  it("rejects a route that does not join origin to destination", () => {
+    const s = fixture();
+    s.shipments[0]!.route = ["E-A-RJP", "E-RJP-B"];
+    expect(rules(s)).toContain("route-invalid");
+  });
+
+  it("rejects a shipment delivered to a hub", () => {
+    const s = fixture();
+    s.shipments[0]!.destinationId = "HUB-H";
+    s.shipments[0]!.route = ["E-A-RJP", "E-RJP-B", "E-B-KNL", "E-KNL-H"];
+    expect(rules(s)).toContain("wrong-location-kind");
+  });
+
+  it("rejects a delivered shipment without a delivery minute, and the reverse", () => {
+    const s = fixture();
+    s.shipments[0]!.status = "delivered";
+    s.shipments[1]!.deliveredMinute = 10;
+    expect(
+      validateNetwork(s).filter((v) => v.rule === "shipment-state"),
+    ).toHaveLength(2);
+  });
+
+  it("rejects a vehicle carrying in-transit shipments on two routes", () => {
+    const s = fixture();
+    s.shipments[1]!.vehicleId = "TRK-1";
+    s.shipments[1]!.status = "in-transit";
+    s.stock[1]!.reserved = 0;
+    expect(rules(s)).toContain("vehicle-route-conflict");
+  });
+
+  it("rejects road geometry that misses its nodes or misstates its length", () => {
+    const s = fixture();
+    s.roads.edges[0]!.coordinates[0] = [76.5, 30.0];
+    s.roads.edges[1]!.lengthMetres = 5000;
+    const geometry = validateNetwork(s).filter(
+      (v) => v.rule === "road-geometry",
+    );
+    expect(geometry.map((v) => v.message)).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining("E-A-RJP geometry does not join"),
+        expect.stringContaining("E-RJP-B is 5000 m"),
+      ]),
+    );
+  });
+
+  it("rejects a junction that reuses a location ID, and roads to unknown nodes", () => {
+    const s = fixture();
+    s.roads.junctions[0]!.id = "WH-B";
+    expect(rules(s)).toEqual(
+      expect.arrayContaining(["duplicate-id", "unknown-reference"]),
+    );
+  });
 });

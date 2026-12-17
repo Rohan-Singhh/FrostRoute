@@ -10,6 +10,7 @@ import {
   RUN_TOKEN_HEADER,
   RunViewSchema,
 } from "../packages/contracts/src/index.ts";
+import { spawnSync } from "node:child_process";
 import { DEFAULT_STACK, cli, fail, requireStack } from "./lib/aws.ts";
 
 const args = cli("smoke", {
@@ -72,6 +73,21 @@ if (parsed.success) {
     );
   }
   check("served from DynamoDB", h.storage === "dynamodb", h.storage);
+  // deploy.ts stamps the Lambda with git-<sha>[-dirty]. A mismatch means the
+  // code was pulled or changed but never deployed.
+  const head = spawnSync("git", ["rev-parse", "--short", "HEAD"], {
+    encoding: "utf8",
+  }).stdout?.trim();
+  if (head) {
+    check(
+      "deployed code is the local commit",
+      h.build === `git-${head}`,
+      `deployed ${h.build}, local HEAD git-${head}` +
+        (h.build === `git-${head}` ? "" : " (run npm run deploy)"),
+    );
+  } else {
+    console.log(`- deployed build ${h.build} (no git checkout to compare)`);
+  }
   check(
     "x-request-id header matches body",
     health.response.headers.get("x-request-id") === h.requestId,
@@ -141,6 +157,56 @@ if (createdBody.success) {
     [RUN_TOKEN_HEADER]: "x".repeat(43),
   });
   check("wrong token is rejected (403)", wrong.response.status === 403);
+
+  // Clock: every command names the version it was based on; the server
+  // applies it once and bumps the version, and refuses a stale one.
+  const clock = async (command: Record<string, unknown>) => {
+    const response = await fetch(`${apiUrl}${path}/clock`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        [RUN_TOKEN_HEADER]: token,
+      },
+      body: JSON.stringify(command),
+      signal: AbortSignal.timeout(10_000),
+    });
+    return {
+      status: response.status,
+      body: await response.json().catch(() => null),
+    };
+  };
+  const v1 = run.stateVersion;
+  const played = await clock({ action: "play", expectedVersion: v1 });
+  const playedView = RunViewSchema.safeParse(played.body);
+  check(
+    "play starts the clock and bumps the version",
+    played.status === 200 &&
+      playedView.success &&
+      playedView.data.clock.running &&
+      playedView.data.stateVersion === v1 + 1,
+    `HTTP ${played.status}`,
+  );
+  const paused = await clock({ action: "pause", expectedVersion: v1 + 1 });
+  const pausedView = RunViewSchema.safeParse(paused.body);
+  check(
+    "pause stops the clock and records both events",
+    paused.status === 200 &&
+      pausedView.success &&
+      !pausedView.data.clock.running &&
+      pausedView.data.stateVersion === v1 + 2 &&
+      pausedView.data.events.some((e) => e.kind === "play") &&
+      pausedView.data.events.some((e) => e.kind === "pause"),
+    `HTTP ${paused.status}`,
+  );
+  const stale = await clock({ action: "play", expectedVersion: v1 });
+  const staleError = ApiErrorSchema.safeParse(stale.body);
+  check(
+    "a command from a stale version is refused (409)",
+    stale.status === 409 &&
+      staleError.success &&
+      staleError.data.error.code === "conflict",
+    `HTTP ${stale.status}`,
+  );
 }
 
 const badFixture = await fetch(apiUrl + "/runs", {
@@ -185,10 +251,11 @@ const sampleRun = "/runs/00000000-0000-4000-8000-000000000000";
 for (const [path, method, header] of [
   ["/runs", "POST", "content-type"],
   [sampleRun, "GET", RUN_TOKEN_HEADER],
+  [`${sampleRun}/clock`, "POST", RUN_TOKEN_HEADER],
 ] as const) {
   const p = await preflight(path, method, header, browserOrigin);
   check(
-    `preflight ${method} ${path === "/runs" ? "/runs" : "/runs/{id}"} from ${browserOrigin}`,
+    `preflight ${method} ${path.replace(sampleRun, "/runs/{id}")} from ${browserOrigin}`,
     p.ok && p.allowOrigin === browserOrigin && p.allowHeaders.includes(header),
     `HTTP ${p.status}, allows ${p.allowHeaders || "no headers"}`,
   );
