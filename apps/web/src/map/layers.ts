@@ -1,4 +1,8 @@
-import type { NetworkSnapshot } from "../../../../packages/contracts/src/index";
+import type {
+  NetworkSnapshot,
+  PlanStop,
+  RecoveryOption,
+} from "../../../../packages/contracts/src/index";
 import {
   disruptionPhase,
   routeTimeline,
@@ -48,6 +52,73 @@ export function routeFeatures(s: NetworkSnapshot): GeoJSON.FeatureCollection {
         geometry: { type: "LineString", coordinates: leg.coordinates },
       });
     }
+  }
+  return { type: "FeatureCollection", features };
+}
+
+/** A shipment's roads after it reaches a node, or none if its route never does. */
+function roadsAfter(
+  s: NetworkSnapshot,
+  shipmentId: string,
+  nodeId: string,
+): string[] {
+  const x = s.shipments.find((sh) => sh.id === shipmentId);
+  if (!x) return [];
+  const edges = new Map(s.roads.edges.map((e) => [e.id, e]));
+  let at = x.originId;
+  for (let i = 0; i <= x.route.length; i++) {
+    if (at === nodeId) return x.route.slice(i);
+    const e = edges.get(x.route[i] ?? "");
+    if (!e) return [];
+    at = e.from === at ? e.to : e.from;
+  }
+  return [];
+}
+
+/**
+ * A plan drawn over the map for preview, from its changes alone: the roads
+ * it would add ("new"), the planned roads it would leave ("dropped"), and the
+ * places where a truck's stops change. Built on demand from the snapshot and
+ * the option; nothing is written back, so the committed routes stay as they
+ * are until a plan is approved.
+ */
+export function planFeatures(
+  s: NetworkSnapshot,
+  option: RecoveryOption,
+  stops: PlanStop[],
+): GeoJSON.FeatureCollection {
+  const edges = new Map(s.roads.edges.map((e) => [e.id, e]));
+  const features: GeoJSON.Feature[] = [];
+  const line = (id: string, role: "new" | "dropped", vehicleId: string) => {
+    const e = edges.get(id);
+    if (!e) return;
+    features.push({
+      type: "Feature",
+      properties: { role, vehicleId, roadId: id },
+      geometry: { type: "LineString", coordinates: e.coordinates },
+    });
+  };
+  for (const r of option.changes.reroutes) {
+    const added = new Set(r.route);
+    for (const id of roadsAfter(s, r.shipmentId, r.fromNodeId)) {
+      if (!added.has(id)) line(id, "dropped", r.vehicleId);
+    }
+    for (const id of r.route) line(id, "new", r.vehicleId);
+  }
+  for (const n of option.changes.newShipments) {
+    for (const id of n.route) line(id, "new", n.vehicleId);
+  }
+  const point = (id: string) =>
+    s.locations.find((l) => l.id === id) ??
+    s.roads.junctions.find((j) => j.id === id);
+  for (const stop of stops) {
+    const p = point(stop.nodeId);
+    if (!p) continue;
+    features.push({
+      type: "Feature",
+      properties: { role: "stop", action: stop.action, nodeId: stop.nodeId },
+      geometry: { type: "Point", coordinates: [p.lng, p.lat] },
+    });
   }
   return { type: "FeatureCollection", features };
 }

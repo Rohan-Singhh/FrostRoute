@@ -685,3 +685,148 @@ export const PlanPreviewSchema = z
   })
   .strict();
 export type PlanPreview = z.infer<typeof PlanPreviewSchema>;
+
+// ---- Plan proposals: POST /runs/{id}/plans ------------------------------
+
+/** Most a what-if late penalty may be: Rs 1,00,000 an hour. */
+export const MAX_PENALTY_PAISE_PER_HOUR = 10_000_000;
+
+/** Every possible plan kept per order, best first; the rest are counted, not shown. */
+export const MAX_PLANS_PER_ORDER = 12;
+
+/** How long a stored proposal can be approved for, in real seconds. */
+export const PLAN_TTL_SECONDS = 15 * 60;
+
+/** A what-if late penalty for one order, in place of its contract rate. */
+export const PenaltyOverrideSchema = z
+  .object({
+    orderId: id,
+    paisePerHour: z
+      .number()
+      .int()
+      .nonnegative()
+      .max(MAX_PENALTY_PAISE_PER_HOUR),
+  })
+  .strict();
+export type PenaltyOverride = z.infer<typeof PenaltyOverrideSchema>;
+
+/**
+ * The body of POST /runs/{id}/plans. The plans are worked out from the run
+ * as it stands at the current minute; `expectedVersion` names the state the
+ * dispatcher is looking at, and `penalties` changes late penalties for a
+ * what-if comparison only (they are never written to the run).
+ */
+export const PlanRequestSchema = z
+  .object({
+    expectedVersion: z.number().int().positive(),
+    penalties: z.array(PenaltyOverrideSchema).max(10).optional(),
+  })
+  .strict()
+  .refine(
+    (r) =>
+      new Set((r.penalties ?? []).map((p) => p.orderId)).size ===
+      (r.penalties ?? []).length,
+    { message: "one penalty per order" },
+  );
+export type PlanRequest = z.infer<typeof PlanRequestSchema>;
+
+/**
+ * One place where a plan changes what a truck does: a new route from a node
+ * (via the named places listed), a load stored at a warehouse or handed over
+ * at a hub instead of reaching its old destination, a load collected at a
+ * hub, or units loaded and delivered by a replacement trip.
+ */
+export const PlanStopSchema = z
+  .object({
+    vehicleId: id,
+    nodeId: id,
+    action: z.enum([
+      "new-route",
+      "store",
+      "hand-over",
+      "collect",
+      "load",
+      "deliver",
+    ]),
+    units: z.number().int().nonnegative(),
+    /** For store and hand-over: where the load was going before. */
+    insteadOfId: id.optional(),
+    /** For new-route: named places and junctions the new route passes. */
+    via: z.array(id).optional(),
+  })
+  .strict();
+export type PlanStop = z.infer<typeof PlanStopSchema>;
+
+/**
+ * A plan against waiting, the do-nothing baseline: what it costs less (a
+ * negative amount costs more). Definitive only when neither total has an
+ * unknown cost; otherwise it compares known costs only.
+ */
+export const BaselineSavingSchema = z
+  .object({
+    optionId: z.string().min(1),
+    paise: z.number().int(),
+    definitive: z.boolean(),
+  })
+  .strict();
+export type BaselineSaving = z.infer<typeof BaselineSavingSchema>;
+
+/** Why no plan can be carried out, for a dispatcher to review. */
+export const DispatchReviewSchema = z
+  .object({
+    message: z.string().min(1),
+    /** Each distinct reason the plans were ruled out, or do not apply. */
+    constraints: z.array(z.string().min(1)).min(1),
+  })
+  .strict();
+export type DispatchReview = z.infer<typeof DispatchReviewSchema>;
+
+/** The plans for one order at risk, ranked, with what each would change. */
+export const OrderPlansSchema = z
+  .object({
+    comparison: RecoveryComparisonSchema,
+    /** The waiting plan when it is possible: the baseline savings are measured from. */
+    baselineId: z.string().nullable(),
+    againstBaseline: z.array(BaselineSavingSchema),
+    /** Set when every plan evaluated was ruled out. */
+    review: DispatchReviewSchema.nullable(),
+    /** Stock and deliveries each possible plan would produce by the end of the day. */
+    previews: z.array(PlanPreviewSchema),
+    stops: z.array(
+      z
+        .object({ optionId: z.string().min(1), stops: z.array(PlanStopSchema) })
+        .strict(),
+    ),
+    /** Lower-ranked plans left out to keep the list bounded. */
+    omitted: z.number().int().nonnegative(),
+  })
+  .strict();
+export type OrderPlans = z.infer<typeof OrderPlansSchema>;
+
+/**
+ * A stored proposal: every order at risk, its ranked plans and what they
+ * would do, worked out from one frozen copy of the run. A later approval
+ * names planId and one option, and is checked again against the run then.
+ */
+export const PlanProposalSchema = z
+  .object({
+    planId: z.uuid(),
+    runId: z.uuid(),
+    /** The request that worked it out, as in the API's logs. */
+    requestId: z.string().min(1),
+    /** The run's state version the plans were worked out from. */
+    stateVersion: z.number().int().positive(),
+    /** Simulation minute the plans were worked out at. */
+    minute: z.number().nonnegative(),
+    createdAt: z.iso.datetime(),
+    /** After this the proposal cannot be approved; work the plans out again. */
+    expiresAt: z.iso.datetime(),
+    rateCardId: z.string().min(1),
+    /** What-if late penalties used in place of the orders' own; empty for none. */
+    penalties: z.array(PenaltyOverrideSchema),
+    /** Plans evaluated across every order, ruled-out ones included. */
+    evaluated: z.number().int().nonnegative(),
+    orders: z.array(OrderPlansSchema),
+  })
+  .strict();
+export type PlanProposal = z.infer<typeof PlanProposalSchema>;

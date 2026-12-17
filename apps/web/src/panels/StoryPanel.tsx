@@ -1,6 +1,6 @@
+import type { ReactNode } from "react";
 import type {
   NetworkSnapshot,
-  RecoveryComparison,
   RunView,
 } from "../../../../packages/contracts/src/index";
 import type { OrderImpact } from "../../../../packages/engine/src/index";
@@ -8,7 +8,6 @@ import { clockAt } from "../format";
 import { truckRole } from "../places";
 import { orderLines, situation, type Tone } from "../story";
 import { Pill } from "./NetworkPanel";
-import { RecoveryPanel } from "./RecoveryPanel";
 
 const TONE: Record<Tone, string> = {
   ok: "border-emerald-200 bg-emerald-50 text-emerald-900",
@@ -43,7 +42,8 @@ export function StoryPanel(props: {
   run: RunView;
   live: NetworkSnapshot;
   impacts: OrderImpact[];
-  recovery: RecoveryComparison[];
+  /** The recovery plans, under the situation line. */
+  plans?: ReactNode;
 }) {
   const { run, live, impacts } = props;
   const at = (m: number) => clockAt(m, run.clockStartLabel);
@@ -64,12 +64,7 @@ export function StoryPanel(props: {
       <div className="mt-1 px-1">
         <EstimateNote s={live} />
       </div>
-      <RecoveryPanel
-        comparisons={props.recovery}
-        s={live}
-        at={at}
-        what={(id) => lines.find((l) => l.orderId === id)?.what ?? id}
-      />
+      {props.plans}
 
       <h3 className="mt-5 text-sm font-semibold">Orders</h3>
       <ul className="mt-2 grid gap-2 text-sm" data-testid="impacts">

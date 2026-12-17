@@ -9,3 +9,4 @@ export * from "./strategies/substitute";
 export * from "./strategies/pickup";
 export * from "./strategies/split";
 export * from "./apply";
+export * from "./proposal";

@@ -3,8 +3,10 @@ import {
   ClockSchema,
   HORIZON_MINUTE,
   NetworkSnapshotSchema,
+  PlanProposalSchema,
   RunEventSchema,
   type NetworkSnapshot,
+  type PlanProposal,
   type RunEvent,
 } from "../../../../packages/contracts/src/index";
 
@@ -17,6 +19,7 @@ import {
  *   SHIPMENT#<id>             one shipment
  *   DISRUPTION#<uuid>         one fog event and the roads it affects
  *   EVENT#<seq, 6 digits>     one entry of the run's history (clock commands, departures, arrivals)
+ *   PLAN#<uuid>               one proposal of ranked recovery plans, with its own expiry
  * Entities sit under `data` so their fields never collide with key attributes.
  * Every item carries expiresAt (epoch seconds) for DynamoDB TTL.
  */
@@ -107,6 +110,32 @@ export function eventItems(run: StoredRun, events = run.events): Item[] {
     expiresAt: run.meta.expiresAt,
     data: e,
   }));
+}
+
+export const planSk = (planId: string) => `PLAN#${planId}`;
+
+/**
+ * A stored proposal. Its TTL is its own expiry, never later than the run's;
+ * the proposal itself also carries the state version it was worked out at.
+ */
+export function planItem(proposal: PlanProposal, runExpiresAt: number): Item {
+  const own = Math.ceil(Date.parse(proposal.expiresAt) / 1000);
+  return {
+    PK: runPk(proposal.runId),
+    SK: planSk(proposal.planId),
+    expiresAt: Math.min(own, runExpiresAt),
+    data: proposal,
+  };
+}
+
+/** A proposal from its item; throws CorruptRunError when it does not match its schema. */
+export function itemToPlan(
+  runId: string,
+  item: Record<string, unknown>,
+): PlanProposal {
+  const parsed = PlanProposalSchema.safeParse(item.data);
+  if (!parsed.success) throw new CorruptRunError(runId, parsed.error.message);
+  return parsed.data;
 }
 
 export function runToItems(run: StoredRun): Item[] {

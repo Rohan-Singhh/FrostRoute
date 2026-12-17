@@ -255,8 +255,11 @@ export function orderRecovery(
       }
     }
   }
+  const priority = s.orders
+    .filter((o) => o.priority === "priority")
+    .map((o) => o.id);
   return options.length
-    ? compareOptions(orderId, minute, options, considered, notOffered)
+    ? compareOptions(orderId, minute, options, considered, notOffered, priority)
     : null;
 }
 

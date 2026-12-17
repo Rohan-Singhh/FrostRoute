@@ -49,7 +49,7 @@ export interface RunDeps {
   newToken?: () => string;
 }
 
-type ErrorFn = (
+export type ErrorFn = (
   status: number,
   code:
     | "bad-request"
@@ -91,7 +91,7 @@ export function toRunView(run: StoredRun, now: Date): RunView {
   });
 }
 
-function parseJson(req: ApiRequest, error: ErrorFn): unknown {
+export function parseJson(req: ApiRequest, error: ErrorFn): unknown {
   const raw = req.body ?? "";
   if (Buffer.byteLength(raw) > MAX_BODY_BYTES) {
     return error(400, "bad-request", "Request body too large");
@@ -184,11 +184,11 @@ export async function createRun(
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
-const isJson = (value: unknown): value is { json: unknown } =>
+export const isJson = (value: unknown): value is { json: unknown } =>
   typeof value === "object" && value !== null && "json" in value;
 
 /** Loads a run and checks its token. Returns the run, or the error to send. */
-async function openRun(
+export async function openRun(
   deps: RunDeps,
   req: ApiRequest,
   runId: string,

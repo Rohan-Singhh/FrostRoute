@@ -3,6 +3,7 @@ import {
   type ApiError,
 } from "../../../packages/contracts/src/index";
 import { getHealth } from "./routes/health";
+import { createPlans } from "./routes/plans";
 import {
   DEFAULT_RUNS_PER_DAY,
   clockCommand,
@@ -59,18 +60,20 @@ export function createApi(deps: {
   runsPerDay?: number;
   newRunId?: () => string;
   newToken?: () => string;
+  newPlanId?: () => string;
   /** The code version reported by /health. */
   build?: string;
 }) {
   const logger = deps.logger ?? console;
   const build = deps.build ?? "local";
-  const runDeps: RunDeps = {
+  const runDeps: RunDeps & { newPlanId?: () => string } = {
     repo: deps.repo,
     logger,
     now: deps.now ?? (() => new Date()),
     runsPerDay: deps.runsPerDay ?? DEFAULT_RUNS_PER_DAY,
     newRunId: deps.newRunId,
     newToken: deps.newToken,
+    newPlanId: deps.newPlanId,
   };
 
   const routes: { pattern: RegExp; methods: Record<string, Handler> }[] = [
@@ -96,6 +99,13 @@ export function createApi(deps: {
       methods: {
         POST: (req, [runId], error) =>
           fogEvent(runDeps, req, runId ?? "", error),
+      },
+    },
+    {
+      pattern: /^\/runs\/([^/]+)\/plans$/,
+      methods: {
+        POST: (req, [runId], error) =>
+          createPlans(runDeps, req, runId ?? "", error),
       },
     },
     {

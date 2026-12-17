@@ -7,6 +7,7 @@ import {
   ApiErrorSchema,
   CreatedRunSchema,
   HealthSchema,
+  PlanProposalSchema,
   RUN_TOKEN_HEADER,
   RunViewSchema,
 } from "../packages/contracts/src/index.ts";
@@ -298,6 +299,51 @@ if (createdBody.success) {
       retryView.data.snapshot.disruptions.length === 1,
     `HTTP ${retried.status}`,
   );
+
+  // Plans: ranked on the server from a frozen copy of the run and stored
+  // under a plan ID; the run itself must not change.
+  const postPlans = async (body: Record<string, unknown>) => {
+    const response = await fetch(`${apiUrl}${path}/plans`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        [RUN_TOKEN_HEADER]: token,
+      },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(10_000),
+    });
+    return {
+      status: response.status,
+      requestId: response.headers.get("x-request-id"),
+      body: await response.json().catch(() => null),
+    };
+  };
+  const planned = await postPlans({ expectedVersion: v1 + 3 });
+  const proposal = PlanProposalSchema.safeParse(planned.body);
+  check(
+    "POST /runs/{id}/plans ranks plans and stores them (201)",
+    planned.status === 201 &&
+      proposal.success &&
+      proposal.data.stateVersion === v1 + 3 &&
+      proposal.data.requestId === planned.requestId,
+    proposal.success
+      ? `plan ${proposal.data.planId}, ${proposal.data.evaluated} evaluated, orders at risk ${proposal.data.orders.map((o) => `${o.comparison.orderId}→${o.comparison.recommendedId ?? "none"}`).join(" ") || "none"}`
+      : `HTTP ${planned.status}`,
+  );
+  const afterPlans = RunViewSchema.safeParse(
+    (await get(path, undefined, { [RUN_TOKEN_HEADER]: token })).body,
+  );
+  check(
+    "working plans out leaves the run unchanged",
+    afterPlans.success && afterPlans.data.stateVersion === v1 + 3,
+    afterPlans.success ? `version ${afterPlans.data.stateVersion}` : "",
+  );
+  const stalePlans = await postPlans({ expectedVersion: v1 });
+  check(
+    "plans for a stale version are refused (409)",
+    stalePlans.status === 409,
+    `HTTP ${stalePlans.status}`,
+  );
 }
 
 const badFixture = await fetch(apiUrl + "/runs", {
@@ -308,8 +354,8 @@ const badFixture = await fetch(apiUrl + "/runs", {
 });
 check("unknown fixture is rejected (400)", badFixture.status === 400);
 
-// Browsers send a preflight before POST /runs (JSON body) and GET /runs/{id}
-// (token header). It must be a 2xx with the CORS headers, or the browser blocks the call.
+// Browsers send a preflight before POST /runs (JSON body) and GET /runs/{id},
+// clock, events and plans (token header). It must be a 2xx with the CORS headers, or the browser blocks the call.
 async function preflight(
   path: string,
   method: string,
@@ -344,6 +390,7 @@ for (const [path, method, header] of [
   [sampleRun, "GET", RUN_TOKEN_HEADER],
   [`${sampleRun}/clock`, "POST", RUN_TOKEN_HEADER],
   [`${sampleRun}/events`, "POST", RUN_TOKEN_HEADER],
+  [`${sampleRun}/plans`, "POST", RUN_TOKEN_HEADER],
 ] as const) {
   const p = await preflight(path, method, header, browserOrigin);
   check(

@@ -12,7 +12,11 @@ import "maplibre-gl/dist/maplibre-gl.css";
 import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?url";
 
 setWorkerUrl(workerUrl);
-import type { NetworkSnapshot } from "../../../../packages/contracts/src/index";
+import type {
+  NetworkSnapshot,
+  PlanStop,
+  RecoveryOption,
+} from "../../../../packages/contracts/src/index";
 import {
   vehiclePositions,
   type OrderImpact,
@@ -27,9 +31,22 @@ import {
   fogRoadFeatures,
   fogZoneFeatures,
   networkBounds,
+  planFeatures,
   roadFeatures,
   routeFeatures,
 } from "./layers";
+
+/** The plan picked for preview: drawn over the committed routes, never saved. */
+export interface MapPreview {
+  option: RecoveryOption;
+  stops: PlanStop[];
+}
+
+const PREVIEW = { new: "#059669", dropped: "#dc2626" };
+const EMPTY: GeoJSON.FeatureCollection = {
+  type: "FeatureCollection",
+  features: [],
+};
 
 const FOG = { slowdown: "#d97706", closure: "#dc2626", upcoming: "#64748b" };
 
@@ -52,12 +69,15 @@ export default function RunMap({
   live,
   impacts,
   minute,
+  preview = null,
 }: {
   synced: Synced;
   /** State at the current whole minute, for route and fog highlights. */
   live: NetworkSnapshot;
   impacts: OrderImpact[];
   minute: number;
+  /** A plan being previewed, drawn in its own layers over the committed routes. */
+  preview?: MapPreview | null;
 }) {
   const [selected, setSelected] = useState<string | null>(null);
   const at = (m: number) => clockAt(m, synced.run.clockStartLabel);
@@ -268,6 +288,46 @@ export default function RunMap({
             "line-opacity": 0.85,
           },
         });
+        // A previewed plan: its new roads in green, the planned roads it
+        // would leave dashed in red, and the stops it changes. Its own source,
+        // so the committed routes above are never touched.
+        m.addSource("plan-preview", { type: "geojson", data: EMPTY });
+        m.addLayer({
+          id: "plan-dropped",
+          type: "line",
+          source: "plan-preview",
+          filter: ["==", ["get", "role"], "dropped"],
+          layout: { "line-cap": "round", "line-join": "round" },
+          paint: {
+            "line-color": PREVIEW.dropped,
+            "line-width": 3,
+            "line-dasharray": [2, 2],
+          },
+        });
+        m.addLayer({
+          id: "plan-new",
+          type: "line",
+          source: "plan-preview",
+          filter: ["==", ["get", "role"], "new"],
+          layout: { "line-cap": "round", "line-join": "round" },
+          paint: {
+            "line-color": PREVIEW.new,
+            "line-width": 6,
+            "line-opacity": 0.8,
+          },
+        });
+        m.addLayer({
+          id: "plan-stops",
+          type: "circle",
+          source: "plan-preview",
+          filter: ["==", ["get", "role"], "stop"],
+          paint: {
+            "circle-radius": 9,
+            "circle-color": "#ffffff",
+            "circle-stroke-color": PREVIEW.new,
+            "circle-stroke-width": 3,
+          },
+        });
 
         for (const loc of s.locations) {
           const el = document.createElement("div");
@@ -357,6 +417,20 @@ export default function RunMap({
     // fog stands in for `live` and `minute`: only fog state changes matter here.
   }, [fog, status]);
 
+  // Draw the previewed plan, or clear it. Keyed by the plan, not the minute.
+  const previewKey = preview ? preview.option.id : "";
+  useEffect(() => {
+    const source = map.current?.getSource("plan-preview") as
+      GeoJSONSource | undefined;
+    void source?.setData(
+      preview ? planFeatures(live, preview.option, preview.stops) : EMPTY,
+    );
+    if (map.current && container.current) {
+      container.current.dataset.preview = previewKey;
+    }
+    // previewKey stands in for `preview` and `live`: only a new plan changes the drawing.
+  }, [previewKey, status]);
+
   // Live: the card re-renders as trucks leave, arrive and stock moves.
   const details = selected ? placeDetails(live, impacts, selected, at) : null;
 
@@ -441,6 +515,19 @@ export default function RunMap({
           <span className="mr-1 inline-block h-1 w-5 bg-purple-500 align-middle" />
           Planned shipment
         </span>
+        {preview && (
+          <span data-testid="preview-legend">
+            <span className="mr-1 inline-block h-1.5 w-5 bg-emerald-600 align-middle" />
+            Previewed plan, not approved
+            {preview.option.changes.reroutes.length > 0 && (
+              <>
+                {" "}
+                <span className="mr-1 ml-2 inline-block h-1 w-5 border-t-2 border-dashed border-red-600 align-middle" />
+                Roads it would leave
+              </>
+            )}
+          </span>
+        )}
         <span>
           <span className="mr-1 inline-block h-2 w-5 bg-amber-600/50 align-middle" />
           Fog, slowed

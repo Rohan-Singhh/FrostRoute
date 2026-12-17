@@ -1,11 +1,20 @@
 import {
   FixtureSchema,
+  RateCardSchema,
+  RoadStretchesSchema,
+  WarehouseOpsSchema,
   type Fixture,
 } from "../../../packages/contracts/src/index";
-import { validateNetwork } from "../../../packages/engine/src/index";
+import {
+  validateNetwork,
+  type RecoveryContext,
+} from "../../../packages/engine/src/index";
 import winterCorridor from "../../../data/network.json";
 import winterRoads from "../../../data/roads.json";
 import fogScenario from "../../../data/scenarios/fog.json";
+import corridorRates from "../../../data/rates.json";
+import corridorStretches from "../../../data/road-stretches.json";
+import warehouseOps from "../../../data/scenarios/warehouse.json";
 
 /**
  * Runs can only be created from these. Users never upload network data.
@@ -46,4 +55,24 @@ export function loadFixture(id: string): Fixture | null {
     );
   }
   return parsed.data;
+}
+
+/**
+ * The rate card, road stretches and warehouse operations recovery plans are
+ * priced with, per fixture: the same files the page uses. Null for a fixture
+ * with none. Parsed on first use, so a broken file fails loudly.
+ */
+const CONTEXTS: Record<string, () => RecoveryContext> = {
+  "winter-corridor": () => ({
+    rates: RateCardSchema.parse(corridorRates),
+    stretches: RoadStretchesSchema.parse(corridorStretches),
+    ops: WarehouseOpsSchema.parse(warehouseOps),
+  }),
+};
+const parsedContexts = new Map<string, RecoveryContext>();
+
+export function recoveryContextFor(id: string): RecoveryContext | null {
+  if (!Object.hasOwn(CONTEXTS, id)) return null;
+  if (!parsedContexts.has(id)) parsedContexts.set(id, CONTEXTS[id]!());
+  return parsedContexts.get(id)!;
 }

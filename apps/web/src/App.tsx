@@ -11,16 +11,26 @@ import {
   createRun,
   fetchHealth,
   getRun,
+  requestPlans,
   sendClock,
   sendFog,
   type CommandResult,
   type HealthResult,
+  type PlansResult,
 } from "./api";
+import type { PenaltyOverride } from "../../../packages/contracts/src/index";
 import { forgetRun, loadSavedRun, saveRun, type SavedRun } from "./runStore";
 import { NetworkPanel } from "./panels/NetworkPanel";
 import { EventLog } from "./panels/EventLog";
 import { FogPanel, type FogRequest } from "./panels/FogPanel";
 import { StoryPanel } from "./panels/StoryPanel";
+import {
+  PlanCompare,
+  type PlanSelection,
+  type PlansState,
+} from "./panels/PlanCompare";
+import { clockAt } from "./format";
+import { orderLines } from "./story";
 import { RunControls, type Command } from "./RunControls";
 import { sync, useLiveState, useWholeMinute, type Synced } from "./live";
 
@@ -86,12 +96,59 @@ function RunScreen(props: {
   busy: boolean;
   onCommand: (c: Command) => void;
   onFog: (request: FogRequest) => Promise<boolean>;
+  onPlans: (penalties: PenaltyOverride[]) => Promise<PlansResult | null>;
   onNewRun: () => void;
 }) {
   const { synced } = props;
   const run = synced.run;
   const minute = useWholeMinute(synced);
   const live = useLiveState(run, minute);
+  const [plans, setPlans] = useState<PlansState>({
+    proposal: null,
+    busy: false,
+    error: null,
+  });
+  const [selected, setSelected] = useState<PlanSelection | null>(null);
+  const at = (m: number) => clockAt(m, run.clockStartLabel);
+  const lines = orderLines(live.snapshot, live.impacts);
+  const what = (id: string) => lines.find((l) => l.orderId === id)?.what ?? id;
+
+  async function compare(penalties: PenaltyOverride[]) {
+    setPlans((p) => ({ ...p, busy: true, error: null }));
+    const result = await props.onPlans(penalties);
+    if (result?.kind === "plans") {
+      const first = result.proposal.orders[0]?.comparison;
+      setPlans({ proposal: result.proposal, busy: false, error: null });
+      // Start on the best plan, so the map shows it straight away.
+      setSelected(
+        first?.recommendedId
+          ? { orderId: first.orderId, optionId: first.recommendedId }
+          : null,
+      );
+    } else {
+      setPlans((p) => ({
+        ...p,
+        busy: false,
+        error: result && "detail" in result ? result.detail : null,
+      }));
+    }
+  }
+
+  const picked = selected
+    ? plans.proposal?.orders
+        .find((o) => o.comparison.orderId === selected.orderId)
+        ?.comparison.options.find((o) => o.id === selected.optionId)
+    : undefined;
+  const preview =
+    picked && plans.proposal
+      ? {
+          option: picked,
+          stops:
+            plans.proposal.orders
+              .find((o) => o.comparison.orderId === selected!.orderId)
+              ?.stops.find((x) => x.optionId === picked.id)?.stops ?? [],
+        }
+      : null;
 
   return (
     <>
@@ -139,7 +196,22 @@ function RunScreen(props: {
           run={run}
           live={live.snapshot}
           impacts={live.impacts}
-          recovery={live.recovery}
+          plans={
+            <PlanCompare
+              s={live.snapshot}
+              stateVersion={run.stateVersion}
+              minute={minute}
+              atRisk={live.impacts
+                .filter((i) => i.status === "threatened")
+                .map((i) => i.orderId)}
+              state={plans}
+              selected={selected}
+              onSelect={setSelected}
+              onCompare={(penalties) => void compare(penalties)}
+              what={what}
+              at={at}
+            />
+          }
         />
         <FogPanel
           run={run}
@@ -160,6 +232,7 @@ function RunScreen(props: {
             live={live.snapshot}
             impacts={live.impacts}
             minute={minute}
+            preview={preview}
           />
         </Suspense>
         <EventLog run={run} live={live.snapshot} pending={live.pending} />
@@ -253,6 +326,27 @@ export default function App() {
       sendClock(saved.runId, saved.token, { ...c, expectedVersion }),
     );
 
+  /** Asks the server to rank plans for the run at the version on screen. */
+  async function plans(
+    penalties: PenaltyOverride[],
+  ): Promise<PlansResult | null> {
+    if (state.kind !== "ready") return null;
+    const result = await requestPlans(state.saved.runId, state.saved.token, {
+      expectedVersion: state.synced.run.stateVersion,
+      ...(penalties.length ? { penalties } : {}),
+    });
+    if (result.kind === "conflict") {
+      await open(
+        new AbortController().signal,
+        "This run changed in another tab. Showing the latest state; compare the plans again.",
+      );
+    } else if (result.kind === "gone") {
+      forgetRun();
+      setState({ kind: "none", notice: result.detail });
+    }
+    return result;
+  }
+
   const addFog = (request: FogRequest) =>
     change((saved, expectedVersion) =>
       sendFog(saved.runId, saved.token, { ...request, expectedVersion }),
@@ -306,11 +400,13 @@ export default function App() {
 
       {state.kind === "ready" && (
         <RunScreen
+          key={state.synced.run.runId}
           synced={state.synced}
           notice={state.notice}
           busy={busy}
           onCommand={(c) => void command(c)}
           onFog={addFog}
+          onPlans={plans}
           onNewRun={() => {
             forgetRun();
             void startRun();

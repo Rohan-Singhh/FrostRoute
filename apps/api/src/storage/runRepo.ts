@@ -6,14 +6,18 @@ import {
 } from "@aws-sdk/lib-dynamodb";
 import {
   VersionRecordSchema,
+  type PlanProposal,
   type StorageKind,
   type VersionRecord,
 } from "../../../../packages/contracts/src/index";
 import {
   entityItems,
   eventItems,
+  itemToPlan,
   itemsToRun,
   metaItem,
+  planItem,
+  planSk,
   runPk,
   runToItems,
   type StoredRun,
@@ -90,6 +94,14 @@ export interface RunRepo {
    * at previous.meta.stateVersion. Throws ConflictError otherwise.
    */
   saveRun(previous: StoredRun, next: StoredRun): Promise<void>;
+  /**
+   * Stores a proposal in its run's partition, only if the run is still at
+   * proposal.stateVersion. Throws ConflictError otherwise. Never changes the
+   * run itself, so it never bumps the state version.
+   */
+  savePlan(proposal: PlanProposal, runExpiresAt: number): Promise<void>;
+  /** Returns null when no such proposal is stored (expired ones may still be). */
+  getPlan(runId: string, planId: string): Promise<PlanProposal | null>;
 }
 
 /** In-process storage for local development and tests. */
@@ -98,6 +110,7 @@ export class MemoryRunRepo implements RunRepo {
   private version: unknown;
   private runs = new Map<string, StoredRun>();
   private counters = new Map<string, number>();
+  private plans = new Map<string, PlanProposal>();
 
   constructor(version: unknown = null) {
     this.version = version;
@@ -130,6 +143,22 @@ export class MemoryRunRepo implements RunRepo {
       throw new ConflictError(previous.meta.runId);
     }
     this.runs.set(next.meta.runId, structuredClone(next));
+  }
+
+  async savePlan(proposal: PlanProposal): Promise<void> {
+    const run = this.runs.get(proposal.runId);
+    if (!run || run.meta.stateVersion !== proposal.stateVersion) {
+      throw new ConflictError(proposal.runId);
+    }
+    this.plans.set(
+      `${proposal.runId}/${proposal.planId}`,
+      structuredClone(proposal),
+    );
+  }
+
+  async getPlan(runId: string, planId: string): Promise<PlanProposal | null> {
+    const plan = this.plans.get(`${runId}/${planId}`);
+    return plan ? structuredClone(plan) : null;
   }
 }
 
@@ -218,7 +247,9 @@ export class DynamoRunRepo implements RunRepo {
         new QueryCommand({
           TableName: this.tableName,
           KeyConditionExpression: "PK = :pk",
-          ExpressionAttributeValues: { ":pk": runPk(runId) },
+          // Proposals live in the partition too, but are read only by planId.
+          FilterExpression: "NOT begins_with(SK, :plan)",
+          ExpressionAttributeValues: { ":pk": runPk(runId), ":plan": "PLAN#" },
           ConsistentRead: true,
           ExclusiveStartKey,
         }),
@@ -281,5 +312,56 @@ export class DynamoRunRepo implements RunRepo {
       }
       throw error;
     }
+  }
+
+  async savePlan(proposal: PlanProposal, runExpiresAt: number): Promise<void> {
+    try {
+      await this.client.send(
+        new TransactWriteCommand({
+          TransactItems: [
+            {
+              // Index 0: the run must still be at the version the plans came from.
+              ConditionCheck: {
+                TableName: this.tableName,
+                Key: { PK: runPk(proposal.runId), SK: "META" },
+                ConditionExpression: "#meta.#version = :expected",
+                ExpressionAttributeNames: {
+                  "#meta": "meta",
+                  "#version": "stateVersion",
+                },
+                ExpressionAttributeValues: {
+                  ":expected": proposal.stateVersion,
+                },
+              },
+            },
+            {
+              Put: {
+                TableName: this.tableName,
+                Item: planItem(proposal, runExpiresAt),
+                ConditionExpression: "attribute_not_exists(PK)",
+              },
+            },
+          ],
+        }),
+      );
+    } catch (error) {
+      const reasons = (error as { CancellationReasons?: { Code?: string }[] })
+        .CancellationReasons;
+      if (reasons?.some((r) => r.Code === "ConditionalCheckFailed")) {
+        throw new ConflictError(proposal.runId);
+      }
+      throw error;
+    }
+  }
+
+  async getPlan(runId: string, planId: string): Promise<PlanProposal | null> {
+    const { Item } = await this.client.send(
+      new GetCommand({
+        TableName: this.tableName,
+        Key: { PK: runPk(runId), SK: planSk(planId) },
+        ConsistentRead: true,
+      }),
+    );
+    return Item ? itemToPlan(runId, Item) : null;
   }
 }

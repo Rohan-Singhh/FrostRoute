@@ -4,7 +4,10 @@ import {
   CreatedRunSchema,
   type FogEventRequest,
   HealthSchema,
+  PlanProposalSchema,
   RUN_TOKEN_HEADER,
+  type PlanProposal,
+  type PlanRequest,
   RunViewSchema,
   type CreatedRun,
   type Health,
@@ -158,6 +161,52 @@ async function postToRun(
     const parsed = RunViewSchema.safeParse(await response.json());
     return parsed.success
       ? { kind: "run", run: parsed.data }
+      : { kind: "error", detail: "Unexpected response" };
+  } catch (error) {
+    return {
+      kind: "error",
+      detail: error instanceof Error ? error.message : "Network error",
+    };
+  }
+}
+
+export type PlansResult =
+  | { kind: "plans"; proposal: PlanProposal }
+  | Exclude<CommandResult, { kind: "run" }>;
+
+/**
+ * POST /runs/{id}/plans. Works the plans out on the server from the run as it
+ * stands now; the run itself is not changed.
+ */
+export async function requestPlans(
+  runId: string,
+  token: string,
+  body: PlanRequest,
+): Promise<PlansResult> {
+  try {
+    const response = await fetch(
+      `${apiBase}/runs/${encodeURIComponent(runId)}/plans`,
+      {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          [RUN_TOKEN_HEADER]: token,
+        },
+        body: JSON.stringify(body),
+      },
+    );
+    if (response.status === 409) {
+      return { kind: "conflict", detail: await readError(response) };
+    }
+    if (response.status === 403 || response.status === 404) {
+      return { kind: "gone", detail: await readError(response) };
+    }
+    if (response.status !== 201) {
+      return { kind: "error", detail: await readError(response) };
+    }
+    const parsed = PlanProposalSchema.safeParse(await response.json());
+    return parsed.success
+      ? { kind: "plans", proposal: parsed.data }
       : { kind: "error", detail: "Unexpected response" };
   } catch (error) {
     return {

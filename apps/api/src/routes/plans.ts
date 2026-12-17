@@ -1,0 +1,143 @@
+import { randomUUID } from "node:crypto";
+import {
+  HORIZON_MINUTE,
+  PLAN_TTL_SECONDS,
+  PlanProposalSchema,
+  PlanRequestSchema,
+  type PlanProposal,
+} from "../../../../packages/contracts/src/index";
+import {
+  advanceTo,
+  planSet,
+  simMinuteAt,
+} from "../../../../packages/engine/src/index";
+import type { ApiRequest, RouteResult } from "../app";
+import { recoveryContextFor } from "../fixtures";
+import { ConflictError } from "../storage/runRepo";
+import { isJson, openRun, parseJson, type ErrorFn, type RunDeps } from "./runs";
+
+export interface PlanDeps extends RunDeps {
+  newPlanId?: () => string;
+}
+
+/**
+ * The minute plans are worked out at: the whole minute the clock shows, as
+ * the page shows it, and never before the state's settled minute.
+ */
+export function planMinute(
+  clock: Parameters<typeof simMinuteAt>[0],
+  settledMinute: number,
+  nowMs: number,
+): number {
+  return Math.max(Math.floor(simMinuteAt(clock, nowMs)), settledMinute);
+}
+
+/**
+ * POST /runs/{id}/plans — ranks every recovery plan for every order at risk.
+ * The run is settled to the current minute on a copy, never saved, so
+ * working plans out changes nothing and never bumps the state version. The
+ * proposal is stored as a PLAN# item in the run's partition, with its
+ * expiry and the state version it came from, so a later approval can name
+ * it; storing it is conditioned on the run still being at that version.
+ */
+export async function createPlans(
+  deps: PlanDeps,
+  req: ApiRequest,
+  runId: string,
+  error: ErrorFn,
+): Promise<RouteResult> {
+  const parsed = parseJson(req, error);
+  if (!isJson(parsed)) return parsed as RouteResult;
+  const request = PlanRequestSchema.safeParse(parsed.json);
+  if (!request.success) {
+    return error(
+      400,
+      "bad-request",
+      'Send {"expectedVersion": n} or {"expectedVersion": n, "penalties": [{"orderId": "ORD-1", "paisePerHour": 0-10000000}]}, one penalty per order',
+    );
+  }
+  const opened = await openRun(deps, req, runId, error);
+  if ("failed" in opened) return opened.failed;
+  const run = opened.run;
+  if (request.data.expectedVersion !== run.meta.stateVersion) {
+    return error(
+      409,
+      "conflict",
+      `The run is at version ${run.meta.stateVersion}; reload it and try again`,
+    );
+  }
+  const ctx = recoveryContextFor(run.meta.fixtureId);
+  if (!ctx) {
+    return error(400, "bad-request", "This run's network has no rate card");
+  }
+  const penalties = request.data.penalties ?? [];
+  const unknown = penalties.find(
+    (p) => !run.snapshot.orders.some((o) => o.id === p.orderId),
+  );
+  if (unknown) {
+    return error(400, "bad-request", `No order ${unknown.orderId} in this run`);
+  }
+
+  const now = deps.now();
+  const minute = planMinute(
+    run.meta.clock,
+    run.meta.settledMinute,
+    now.getTime(),
+  );
+  if (minute >= HORIZON_MINUTE) {
+    return error(
+      400,
+      "bad-request",
+      "The simulated day is over. Reset the run first.",
+    );
+  }
+  // One frozen copy: every strategy is evaluated against the same state.
+  const frozen = advanceTo(run.snapshot, minute).snapshot;
+  const set = planSet(frozen, minute, ctx, penalties);
+  const expiresMs = Math.min(
+    now.getTime() + PLAN_TTL_SECONDS * 1000,
+    run.meta.expiresAt * 1000,
+  );
+  const proposal: PlanProposal = PlanProposalSchema.parse({
+    planId: (deps.newPlanId ?? randomUUID)(),
+    runId: run.meta.runId,
+    requestId: req.requestId,
+    stateVersion: run.meta.stateVersion,
+    minute,
+    createdAt: now.toISOString(),
+    expiresAt: new Date(expiresMs).toISOString(),
+    rateCardId: ctx.rates.id,
+    penalties,
+    evaluated: set.evaluated,
+    orders: set.orders,
+  });
+
+  try {
+    await deps.repo.savePlan(proposal, run.meta.expiresAt);
+  } catch (err) {
+    if (err instanceof ConflictError) {
+      return error(
+        409,
+        "conflict",
+        "The run changed meanwhile; reload it and try again",
+      );
+    }
+    throw err;
+  }
+  deps.logger.info({
+    msg: "plans",
+    requestId: req.requestId,
+    runId,
+    planId: proposal.planId,
+    stateVersion: proposal.stateVersion,
+    minute,
+    evaluated: proposal.evaluated,
+    orders: proposal.orders.map((o) => ({
+      orderId: o.comparison.orderId,
+      recommended: o.comparison.recommendedId,
+      partial: o.comparison.partial,
+    })),
+    whatIf: penalties.length > 0,
+  });
+  return { statusCode: 201, body: proposal };
+}

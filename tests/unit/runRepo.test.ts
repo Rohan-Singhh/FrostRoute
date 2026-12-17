@@ -14,8 +14,10 @@ import {
   VERSION_KEY,
 } from "../../apps/api/src/storage/runRepo";
 import { applyCommand } from "../../apps/api/src/routes/runs";
+import type { PlanProposal } from "../../packages/contracts/src/index";
 import {
   itemsToRun,
+  planItem,
   runToItems,
   CorruptRunError,
   type StoredRun,
@@ -334,5 +336,107 @@ describe("DynamoRunRepo.saveRun", () => {
     await expect(
       new DynamoRunRepo(client, "frostroute-test").saveRun(playing, paused),
     ).rejects.toBeInstanceOf(ConflictError);
+  });
+});
+
+describe("DynamoRunRepo plans", () => {
+  const proposal = (): PlanProposal => ({
+    planId: "7a1c2a9e-8b7d-4c6e-9a5b-1d2e3f4a5b6c",
+    runId: sampleRun().meta.runId,
+    requestId: "req-1",
+    stateVersion: 4,
+    minute: 60,
+    createdAt: "2026-12-17T23:00:00.000Z",
+    // 15 minutes later, before the run expires.
+    expiresAt: "2026-12-17T23:15:00.000Z",
+    rateCardId: "corridor",
+    penalties: [],
+    evaluated: 0,
+    orders: [],
+  });
+
+  it("stores a proposal in the run's partition only while the run is at its version", async () => {
+    const client = bareClient();
+    const send = vi
+      .spyOn(client, "send")
+      .mockImplementation(async () => ({}) as never);
+    const run = sampleRun();
+    await new DynamoRunRepo(client, "tbl").savePlan(
+      proposal(),
+      run.meta.expiresAt,
+    );
+    const ops = (send.mock.calls[0]![0] as TransactWriteCommand).input
+      .TransactItems!;
+    expect(ops).toHaveLength(2);
+    expect(ops[0]!.ConditionCheck).toMatchObject({
+      Key: { PK: `RUN#${run.meta.runId}`, SK: "META" },
+      ConditionExpression: "#meta.#version = :expected",
+      ExpressionAttributeValues: { ":expected": 4 },
+    });
+    expect(ops[1]!.Put).toMatchObject({
+      Item: {
+        PK: `RUN#${run.meta.runId}`,
+        SK: "PLAN#7a1c2a9e-8b7d-4c6e-9a5b-1d2e3f4a5b6c",
+        expiresAt: Date.parse("2026-12-17T23:15:00.000Z") / 1000,
+        data: proposal(),
+      },
+      ConditionExpression: "attribute_not_exists(PK)",
+    });
+  });
+
+  it("never lets a proposal outlive its run", () => {
+    const item = planItem(
+      { ...proposal(), expiresAt: "2030-01-01T00:00:00.000Z" },
+      sampleRun().meta.expiresAt,
+    );
+    expect(item.expiresAt).toBe(sampleRun().meta.expiresAt);
+  });
+
+  it("maps a run that moved on to ConflictError", async () => {
+    const client = bareClient();
+    vi.spyOn(client, "send").mockImplementation(async () => {
+      throw Object.assign(new Error("cancelled"), {
+        name: "TransactionCanceledException",
+        CancellationReasons: [{ Code: "ConditionalCheckFailed" }],
+      });
+    });
+    await expect(
+      new DynamoRunRepo(client, "tbl").savePlan(proposal(), 1797552000),
+    ).rejects.toBeInstanceOf(ConflictError);
+  });
+
+  it("reads a proposal back by planId with a consistent read", async () => {
+    const run = sampleRun();
+    const { repo, send } = repoReturning(
+      planItem(proposal(), run.meta.expiresAt),
+    );
+    await expect(
+      repo.getPlan(run.meta.runId, proposal().planId),
+    ).resolves.toEqual(proposal());
+    expect((send.mock.calls[0]![0] as GetCommand).input).toEqual({
+      TableName: "frostroute-test",
+      Key: {
+        PK: `RUN#${run.meta.runId}`,
+        SK: "PLAN#7a1c2a9e-8b7d-4c6e-9a5b-1d2e3f4a5b6c",
+      },
+      ConsistentRead: true,
+    });
+    await expect(
+      repoReturning(undefined).repo.getPlan(run.meta.runId, "x"),
+    ).resolves.toBeNull();
+  });
+
+  it("leaves proposals out when it reads the run", async () => {
+    const run = sampleRun();
+    const client = bareClient();
+    const send = vi.spyOn(client, "send").mockImplementation(async () => ({
+      Items: runToItems(run),
+      $metadata: {},
+    }));
+    await new DynamoRunRepo(client, "tbl").getRun(run.meta.runId);
+    expect((send.mock.calls[0]![0] as QueryCommand).input).toMatchObject({
+      FilterExpression: "NOT begins_with(SK, :plan)",
+      ExpressionAttributeValues: { ":plan": "PLAN#" },
+    });
   });
 });
