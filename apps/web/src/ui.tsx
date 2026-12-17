@@ -1,3 +1,4 @@
+import type { TripNow } from "./places";
 import type { ReactNode } from "react";
 import type { OrderImpact } from "../../../packages/engine/src/index";
 import { hrefFor, type Route } from "./router";
@@ -268,6 +269,52 @@ export function DeadlineLine(props: {
           </p>
         </>
       )}
+    </div>
+  );
+}
+
+/** A trip's live reading: what the truck is doing, distance, next stop. */
+export function TripReadout(props: {
+  trip: TripNow;
+  hhmm: (minute: number) => string;
+  compact?: boolean;
+}) {
+  const { trip } = props;
+  const share = trip.kmTotal > 0 ? trip.kmDone / trip.kmTotal : 0;
+  const dot =
+    trip.status === "driving"
+      ? "bg-emerald-500"
+      : trip.status === "slowed"
+        ? "bg-amber-500"
+        : trip.status === "held" || trip.status === "stranded"
+          ? "bg-rose-500"
+          : "bg-slate-400";
+  return (
+    <div
+      className={props.compact ? "mt-2" : ""}
+      data-testid="trip-readout"
+      data-status={trip.status}
+    >
+      <p className="flex items-center gap-2 font-semibold">
+        <span className={`size-2.5 flex-none rounded-full ${dot}`} />
+        {trip.label}
+      </p>
+      <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-slate-200">
+        <div
+          className="h-full rounded-full bg-blue-600"
+          style={{ width: `${Math.round(share * 100)}%` }}
+        />
+      </div>
+      <p className="mt-1 flex flex-wrap justify-between gap-x-3 text-xs text-slate-600 tabular-nums">
+        <span>
+          {Math.round(trip.kmDone)} of {Math.round(trip.kmTotal)} km
+        </span>
+        {trip.next && (
+          <span>
+            Next: {trip.next.name} at {props.hhmm(trip.next.minute)}
+          </span>
+        )}
+      </p>
     </div>
   );
 }

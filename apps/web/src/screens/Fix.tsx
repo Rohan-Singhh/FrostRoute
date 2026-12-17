@@ -5,7 +5,8 @@ import type {
   PenaltyOverride,
   RecoveryOption,
 } from "../../../../packages/contracts/src/index";
-import { duration, money } from "../costs";
+import { RECOVERY_CONTEXT, duration, money } from "../costs";
+import { CostBreakdown } from "../panels/CostBreakdown";
 import { clockAt } from "../format";
 import {
   firstToShow,
@@ -404,29 +405,21 @@ export function Fix(props: {
                     </li>
                   ))}
                 </ol>
-                <details className="mt-4 text-sm" data-testid="plan-costs">
-                  <summary className="cursor-pointer text-blue-700">
-                    See the cost breakdown
-                  </summary>
-                  <ul className="mt-2">
-                    {option.costs.map((l) => (
-                      <li
-                        key={`${l.rateKey}-${l.label}`}
-                        className="flex justify-between gap-3 border-t border-slate-100 py-2"
-                      >
-                        <span>{l.label}</span>
-                        <span
-                          className={`font-semibold whitespace-nowrap ${l.amountPaise === null ? "text-amber-700" : ""}`}
-                        >
-                          {l.amountPaise === null
-                            ? "not priced yet"
-                            : money(l.amountPaise)}
-                        </span>
-                      </li>
-                    ))}
-                    {!option.costs.length && <li>No extra cost.</li>}
-                  </ul>
-                </details>
+                <div
+                  className="mt-5 border-t border-line pt-4"
+                  data-testid="plan-costs"
+                >
+                  <p className="text-xs font-bold tracking-wide text-slate-500 uppercase">
+                    How {money(option.totalPaise)} is worked out
+                  </p>
+                  <CostBreakdown
+                    lines={option.costs}
+                    totalPaise={option.totalPaise}
+                    partial={option.partial}
+                    card={RECOVERY_CONTEXT.rates}
+                    s={s}
+                  />
+                </div>
               </section>
             )}
             {p && status !== "current" && (

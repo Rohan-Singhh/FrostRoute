@@ -4,10 +4,10 @@ import type {
   RunView,
 } from "../../../../packages/contracts/src/index";
 import type { OrderImpact } from "../../../../packages/engine/src/index";
-import { duration } from "../costs";
+import { duration, money } from "../costs";
 import { clockAt } from "../format";
 import { truckDetails } from "../places";
-import { approvedLate, orderLines } from "../story";
+import { approvedLate, orderLines, ordersAtRisk } from "../story";
 import { ActionBar, Badge, DeadlineLine, TechDetails, bigButton } from "../ui";
 
 const TRUCK_COLOUR = {
@@ -29,6 +29,102 @@ export function TruckChip(props: { n: string; colour: string }) {
       </svg>
       {props.n}
     </span>
+  );
+}
+
+function Kpi(props: {
+  label: string;
+  value: string;
+  sub: string;
+  tone?: "bad" | "ok";
+  testId: string;
+}) {
+  return (
+    <div
+      className="rounded-2xl border border-line bg-white px-4 py-3"
+      data-testid={props.testId}
+    >
+      <p className="text-xs font-bold tracking-wide text-slate-500 uppercase">
+        {props.label}
+      </p>
+      <p
+        className={`font-display mt-0.5 text-2xl font-bold tabular-nums ${
+          props.tone === "bad"
+            ? "text-rose-700"
+            : props.tone === "ok"
+              ? "text-emerald-700"
+              : ""
+        }`}
+      >
+        {props.value}
+      </p>
+      <p className="text-xs text-slate-500">{props.sub}</p>
+    </div>
+  );
+}
+
+/** The figures a dispatcher watches, all from the run's own state. */
+function Kpis(props: {
+  run: RunView;
+  live: NetworkSnapshot;
+  impacts: OrderImpact[];
+  minute: number;
+  at: (m: number) => string;
+}) {
+  const { run, live, impacts, minute, at } = props;
+  const onTime = impacts.filter((i) => i.minutesLate === 0).length;
+  const risky = ordersAtRisk(run.receipts, impacts);
+  const cartons = risky.reduce(
+    (sum, i) =>
+      sum + (live.orders.find((o) => o.id === i.orderId)?.quantity ?? 0),
+    0,
+  );
+  const trucks = live.vehicles.map((v) =>
+    truckDetails(live, impacts, v.id, minute, at),
+  );
+  const moving = trucks.filter((t) => t?.trip && t.trip.speedKmh > 0).length;
+  const stopped = trucks.filter(
+    (t) =>
+      t?.trip && (t.trip.status === "held" || t.trip.status === "stranded"),
+  ).length;
+  const spent = run.receipts.reduce((sum, r) => sum + r.totalPaise, 0);
+  return (
+    <div
+      className="mt-4 grid grid-cols-2 gap-3 lg:grid-cols-4"
+      data-testid="kpis"
+    >
+      <Kpi
+        label="On time"
+        value={`${onTime} of ${impacts.length}`}
+        sub="deliveries meeting their deadline"
+        tone={onTime === impacts.length ? "ok" : "bad"}
+        testId="kpi-on-time"
+      />
+      <Kpi
+        label="Cartons at risk"
+        value={String(cartons)}
+        sub={cartons ? "will arrive after the deadline" : "nothing at risk"}
+        tone={cartons ? "bad" : "ok"}
+        testId="kpi-at-risk"
+      />
+      <Kpi
+        label="Trucks moving"
+        value={`${moving} of ${live.vehicles.length}`}
+        sub={stopped ? `${stopped} stopped by fog` : "none stopped by fog"}
+        tone={stopped ? "bad" : undefined}
+        testId="kpi-trucks"
+      />
+      <Kpi
+        label="Recovery spend"
+        value={money(spent)}
+        sub={
+          run.receipts.length
+            ? `${run.receipts.length} plan${run.receipts.length > 1 ? "s" : ""} approved`
+            : "no plan approved yet"
+        }
+        testId="kpi-spend"
+      />
+    </div>
   );
 }
 
@@ -190,6 +286,7 @@ export function Live(props: {
     <>
       <main className="mx-auto max-w-[1440px] px-4 pt-5 pb-10 sm:px-8">
         {banner}
+        <Kpis run={run} live={live} impacts={impacts} minute={minute} at={at} />
         <div className="mt-4 flex flex-wrap gap-4">
           <div className="min-w-0 flex-[999_1_560px]">{props.map}</div>
           <div className="flex min-w-0 flex-[1_1_280px] flex-col gap-3">

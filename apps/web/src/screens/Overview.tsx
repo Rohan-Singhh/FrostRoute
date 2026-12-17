@@ -217,6 +217,37 @@ export function Overview(props: {
           </div>
         ))}
       </div>
+
+      <section className="mt-10" data-testid="whats-real">
+        <p className="text-xs font-bold tracking-wide text-slate-500 uppercase">
+          What&apos;s real here
+        </p>
+        <div className="mt-3 grid grid-cols-[repeat(auto-fit,minmax(240px,1fr))] gap-4">
+          {[
+            [
+              "Real roads",
+              "The Delhi–Lucknow corridor from OpenStreetMap, routed with OSRM: real distances and drive times for every stretch.",
+            ],
+            [
+              "Real rates, with sources",
+              "Diesel, highway tolls and driver wages from published figures. Every rupee shows its sum and links to its source; a cost with no source stays unknown.",
+            ],
+            [
+              "Runs on AWS",
+              "The API runs on Lambda and the state lives in DynamoDB. Each approval is one transaction, checked again against the latest state, so a stale plan is refused.",
+            ],
+            [
+              "Simulated, and says so",
+              "The trucks, stock and orders belong to a fictional distributor, and the clock is simulated time you can speed up.",
+            ],
+          ].map(([title, text]) => (
+            <div key={title} className="border-l-2 border-ink pl-4">
+              <p className="font-bold">{title}</p>
+              <p className="mt-1 text-sm text-slate-600">{text}</p>
+            </div>
+          ))}
+        </div>
+      </section>
     </main>
   );
 }

@@ -1,3 +1,4 @@
+import { TripReadout } from "../ui";
 import { useEffect, useRef, useState } from "react";
 import {
   Map as MapLibreMap,
@@ -507,6 +508,13 @@ export default function RunMap({
             </div>
             {truckCard.note && (
               <p className="mt-1 text-slate-600">{truckCard.note}</p>
+            )}
+            {truckCard.trip && (
+              <TripReadout
+                trip={truckCard.trip}
+                hhmm={(m) => at(m).replace(/ .*$/, "")}
+                compact
+              />
             )}
             <ul className="mt-2 space-y-1">
               {truckCard.loads.length ? (

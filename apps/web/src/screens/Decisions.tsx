@@ -4,11 +4,13 @@ import type {
   RunView,
 } from "../../../../packages/contracts/src/index";
 import type { OrderImpact } from "../../../../packages/engine/src/index";
-import { duration, money } from "../costs";
+import { RECOVERY_CONTEXT, duration, money } from "../costs";
+import { CostBreakdown } from "../panels/CostBreakdown";
+import { loadCosts } from "../runStore";
 import { clockAt } from "../format";
-import { journey, type Journey } from "../places";
+import { journey, tripNow, type Journey } from "../places";
 import { shortId } from "../plans";
-import { ActionBar, TechDetails, bigButton } from "../ui";
+import { ActionBar, TechDetails, TripReadout, bigButton } from "../ui";
 import { TruckChip } from "./Live";
 
 interface FeedRow {
@@ -95,6 +97,50 @@ function Feed(props: {
       )}
       {rows.slice(done).map((r, i) => item(r, i + done))}
     </ol>
+  );
+}
+
+/** The approved plan's price, line by line, as the visitor saw it. */
+function ApprovedCosts(props: {
+  receiptId: string;
+  totalPaise: number;
+  proposedPaise: number;
+  live: NetworkSnapshot;
+}) {
+  const saved = loadCosts(props.receiptId);
+  const repriced = props.totalPaise !== props.proposedPaise;
+  return (
+    <details
+      className="mt-3 border-t border-line pt-3"
+      data-testid="approved-costs"
+    >
+      <summary className="cursor-pointer font-semibold text-ink">
+        How {money(props.totalPaise)} was worked out
+      </summary>
+      <div className="mt-2">
+        {repriced && (
+          <p className="mb-2 text-sm text-amber-800">
+            Checked again at approval: {money(props.proposedPaise)} when
+            proposed, {money(props.totalPaise)} when approved.
+          </p>
+        )}
+        {saved && !repriced ? (
+          <CostBreakdown
+            lines={saved.lines}
+            totalPaise={saved.totalPaise}
+            partial={saved.partial}
+            card={RECOVERY_CONTEXT.rates}
+            s={props.live}
+            testId="approved-cost-breakdown"
+          />
+        ) : (
+          <p className="text-sm text-slate-600">
+            The line-by-line breakdown is shown on the plan before it is
+            approved, and kept in the browser that approved it.
+          </p>
+        )}
+      </div>
+    </details>
   );
 }
 
@@ -294,6 +340,40 @@ export function Decisions(props: {
           </p>
         )}
 
+        {trips.length > 0 && (
+          <div
+            className="mt-5 grid grid-cols-[repeat(auto-fit,minmax(min(300px,100%),1fr))] gap-3"
+            data-testid="trips"
+          >
+            {trips.map((j) => {
+              const now = tripNow(live, j.shipmentId, minute);
+              return (
+                <section
+                  key={j.shipmentId}
+                  className="rounded-2xl border border-line bg-white p-4"
+                >
+                  <p className="flex items-center gap-2 text-sm text-slate-600">
+                    <TruckChip n={truckNo(j.truck)} colour="bg-blue-600" />
+                    <b className="text-ink">{j.truck}</b>
+                    <span className="truncate">{j.route}</span>
+                  </p>
+                  {now && (
+                    <div className="mt-2">
+                      <TripReadout trip={now} hhmm={hhmm} />
+                    </div>
+                  )}
+                  <p className="mt-1 text-xs text-slate-500">
+                    {j.delivers
+                      ? "Delivers the order"
+                      : "Takes the load to storage"}{" "}
+                    · arrives {hhmm(j.arriveMinute)}
+                  </p>
+                </section>
+              );
+            })}
+          </div>
+        )}
+
         <div className="mt-5 grid gap-5 lg:grid-cols-[minmax(0,1fr)_420px]">
           <div className="order-2 lg:order-1">{props.map}</div>
           <section className="order-1 rounded-2xl border border-line bg-white p-5 lg:order-2">
@@ -301,6 +381,14 @@ export function Decisions(props: {
               {delivered ? "What happened" : "Live, step by step"}
             </p>
             <Feed rows={rows} minute={minute} hhmm={hhmm} />
+            {r && (
+              <ApprovedCosts
+                receiptId={r.receiptId}
+                totalPaise={r.totalPaise}
+                proposedPaise={r.proposedTotalPaise}
+                live={live}
+              />
+            )}
             {r && (
               <p className="mt-2 text-sm text-slate-500">
                 Saved with receipt {shortId(r.receiptId)}. Safe to retry: it is
@@ -317,8 +405,10 @@ export function Decisions(props: {
             <b>Done. The order has arrived.</b>
           ) : !clock.running ? (
             <>
-              <b>The clock is paused.</b>{" "}
-              <span className="text-slate-600">Press play to watch it.</span>
+              <b>The clock is on hold.</b>{" "}
+              <span className="text-slate-600">
+                Resume it to watch the plan happen.
+              </span>
             </>
           ) : (
             <>
@@ -356,7 +446,7 @@ export function Decisions(props: {
               onClick={props.onPlay}
               data-testid="play"
             >
-              ▶ Play
+              ▶ Resume the clock
             </button>
           ) : (
             <button

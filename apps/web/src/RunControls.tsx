@@ -27,26 +27,39 @@ export function RunControls(props: {
       role="group"
       aria-label="Simulation controls"
     >
-      <p
-        className="font-display min-w-[5.5rem] text-xl font-bold tabular-nums"
+      <div
         data-testid="sim-clock"
         data-minute={minute}
         title={`State saved at ${clockAt(Math.floor(run.settledMinute), run.clockStartLabel)} · version ${run.stateVersion}`}
       >
-        {clockAt(minute, run.clockStartLabel).replace(/ IST/, "")}
-        <span className="ml-1 text-xs font-medium text-slate-500">IST</span>
-      </p>
+        <p className="flex items-center gap-1.5 text-[10px] font-bold tracking-wider text-slate-500 uppercase">
+          <span
+            className={`size-1.5 rounded-full ${running ? "animate-pulse bg-emerald-500" : "bg-amber-500"}`}
+          />
+          <span className="sm:hidden">Sim clock</span>
+          <span className="hidden sm:inline">
+            Simulated clock ·{" "}
+            {running ? "running" : ended ? "day over" : "on hold"}
+          </span>
+        </p>
+        <p className="font-display min-w-[5.5rem] text-xl leading-tight font-bold tabular-nums">
+          {clockAt(minute, run.clockStartLabel).replace(/ IST/, "")}
+          <span className="ml-1 text-xs font-medium text-slate-500">IST</span>
+        </p>
+      </div>
       <button
         type="button"
-        className="min-h-10 cursor-pointer rounded-full bg-ink px-4 text-sm font-semibold text-white disabled:opacity-50"
+        className="min-h-10 cursor-pointer rounded-full border border-slate-300 bg-white px-3 text-sm font-semibold whitespace-nowrap disabled:opacity-50 sm:px-4"
         disabled={busy || ended}
         onClick={() => props.onCommand({ action: running ? "pause" : "play" })}
+        aria-label={running ? "Hold the clock" : "Resume the clock"}
       >
-        {running ? "Pause" : ended ? "Day ended" : "Play"}
+        {running ? "❚❚ Hold" : ended ? "Day over" : "▶ Resume"}
       </button>
       <select
-        aria-label="Speed"
-        className="min-h-10 rounded-full border border-slate-300 bg-white px-3 text-sm"
+        aria-label="Replay speed"
+        title="Replay speed: simulated minutes per real second"
+        className="min-h-10 rounded-full border border-slate-300 bg-white px-2 text-sm sm:px-3"
         value={run.clock.speed}
         disabled={busy}
         onChange={(e) =>
@@ -58,7 +71,7 @@ export function RunControls(props: {
       >
         {SIM_SPEEDS.map((s) => (
           <option key={s} value={s}>
-            {s} min/s
+            {s} min per sec
           </option>
         ))}
       </select>

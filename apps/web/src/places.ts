@@ -138,6 +138,8 @@ export interface TruckDetails {
   tone: "warn" | "info" | "muted" | "ok";
   /** One line under the state: why, or until when. */
   note: string | null;
+  /** The trip it is driving now: speed, distance, next stop. */
+  trip: TripNow | null;
   /** Plain lines about each load on board or waiting to be loaded. */
   loads: string[];
   grams: number;
@@ -206,11 +208,14 @@ export function truckDetails(
     tone = "ok";
     note = "No job right now: it can be sent to help.";
   }
+  const driving =
+    p?.shipmentId ?? aboard.find((x) => x.status === "in-transit")?.id ?? null;
   return {
     name: v.name,
     state,
     tone,
     note,
+    trip: driving ? tripNow(s, driving, minute) : null,
     loads,
     grams,
     capacityGrams: v.capacityGrams,
@@ -323,5 +328,130 @@ export function journey(
     departMinute: t.departMinute,
     arriveMinute: t.arriveMinute,
     steps,
+  };
+}
+
+/** Where a trip stands at a minute, as a fleet tracker would show it. */
+export interface TripNow {
+  status: "not-left" | "driving" | "slowed" | "held" | "stranded" | "arrived";
+  /** Plain words: "Driving at 58 km/h", "Stopped: road closed ahead". */
+  label: string;
+  speedKmh: number;
+  kmDone: number;
+  kmTotal: number;
+  /** The next named place on the route and when the truck reaches it. */
+  next: { name: string; minute: number } | null;
+}
+
+/**
+ * A trip's live reading: speed on the stretch it is driving (slower in fog),
+ * distance done and left, and the next named place. All from the engine's
+ * timeline, so it agrees with the map and the arrival time.
+ */
+export function tripNow(
+  s: NetworkSnapshot,
+  shipmentId: string,
+  minute: number,
+): TripNow | null {
+  const x = s.shipments.find((sh) => sh.id === shipmentId);
+  if (!x) return null;
+  let t;
+  try {
+    t = routeTimeline(s, x);
+  } catch {
+    return null;
+  }
+  const name = (id: string) =>
+    s.locations.find((l) => l.id === id)?.name ??
+    s.roads.junctions.find((j) => j.id === id)?.name.split(",")[0] ??
+    id;
+  const kmTotal =
+    t.legs.reduce((sum, l) => sum + l.edge.lengthMetres, 0) / 1000;
+  const named = (id: string) =>
+    s.locations.some((l) => l.id === id) ||
+    s.roads.junctions.some((j) => j.id === id);
+  const upcoming = t.legs.find((l) => l.endMinute > minute && named(l.toNode));
+  const next = upcoming
+    ? { name: name(upcoming.toNode), minute: Math.ceil(upcoming.endMinute) }
+    : null;
+  const base = { kmTotal, next };
+
+  if (minute < t.departMinute) {
+    return {
+      ...base,
+      status: "not-left",
+      label: "Loading, not left yet",
+      speedKmh: 0,
+      kmDone: 0,
+    };
+  }
+  if (minute >= t.arriveExact) {
+    return {
+      ...base,
+      next: null,
+      status: "arrived",
+      label: `Arrived at ${name(x.destinationId)}`,
+      speedKmh: 0,
+      kmDone: kmTotal,
+    };
+  }
+  let metres = 0;
+  for (const l of t.legs) {
+    if (l.endMinute <= minute) metres += l.edge.lengthMetres;
+  }
+  const hold = t.holds.find(
+    (h) => h.startMinute <= minute && minute < h.endMinute,
+  );
+  if (hold) {
+    return {
+      ...base,
+      status: "held",
+      label: `Stopped at ${name(hold.nodeId)}: road closed ahead`,
+      speedKmh: 0,
+      kmDone: metres / 1000,
+    };
+  }
+  const leg = t.legs.find(
+    (l) => l.startMinute <= minute && minute < l.endMinute,
+  );
+  if (!leg) {
+    return {
+      ...base,
+      status: "held",
+      label: "Stopped",
+      speedKmh: 0,
+      kmDone: metres / 1000,
+    };
+  }
+  const piece =
+    leg.pieces.find((p) => minute < p.endMinute) ?? leg.pieces.at(-1)!;
+  const span = piece.endMinute - piece.startMinute;
+  const share = span > 0 ? (minute - piece.startMinute) / span : 1;
+  const progress =
+    piece.fromProgress + (piece.toProgress - piece.fromProgress) * share;
+  metres += leg.edge.lengthMetres * progress;
+  const moved = (piece.toProgress - piece.fromProgress) * leg.edge.lengthMetres;
+  const speedKmh = span > 0 ? Math.round(moved / 1000 / (span / 60)) : 0;
+  const freeKmh = Math.round(
+    leg.edge.lengthMetres / 1000 / (leg.edge.travelMinutes / 60),
+  );
+  if (moved === 0) {
+    return {
+      ...base,
+      status: "stranded",
+      label: "Stopped on the road: closed by fog",
+      speedKmh: 0,
+      kmDone: metres / 1000,
+    };
+  }
+  const slowed = speedKmh < freeKmh - 1;
+  return {
+    ...base,
+    status: slowed ? "slowed" : "driving",
+    label: slowed
+      ? `Driving at ${speedKmh} km/h in fog (normally ${freeKmh})`
+      : `Driving at ${speedKmh} km/h`,
+    speedKmh,
+    kmDone: metres / 1000,
   };
 }

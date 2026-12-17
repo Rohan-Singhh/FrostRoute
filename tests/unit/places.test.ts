@@ -9,6 +9,7 @@ import { loadFixture } from "../../apps/api/src/fixtures";
 import { clockAt } from "../../apps/web/src/format";
 import {
   journey,
+  tripNow,
   placeDetails,
   truckDetails,
   truckRole,
@@ -174,5 +175,39 @@ describe("journey", () => {
         /^Slows down in thick fog after .+ \(40% speed\)$/.test(x.text),
       ),
     ).toBe(true);
+  });
+});
+
+describe("trip now", () => {
+  const delivery = (s: NetworkSnapshot) =>
+    s.shipments.find((x) => x.vehicleId === "TRK-1" && x.orderId)!;
+
+  it("reads speed, distance and the next stop while driving", () => {
+    const s = corridor();
+    const t = tripNow(s, delivery(s).id, 60)!;
+    expect(t.status).toBe("driving");
+    expect(t.speedKmh).toBeGreaterThan(20);
+    expect(t.kmDone).toBeGreaterThan(0);
+    expect(t.kmDone).toBeLessThan(t.kmTotal);
+    expect(t.next!.minute).toBeGreaterThan(60);
+    const done = tripNow(s, delivery(s).id, 1440)!;
+    expect(done.status).toBe("arrived");
+    expect(done.kmDone).toBe(done.kmTotal);
+  });
+
+  it("says when a closed road stops the truck and fog slows it", () => {
+    const closed = withFog(corridor(), "FOG-AGE", 0, 360);
+    const held = journey(closed, delivery(closed).id)!;
+    const stop = held.steps.find((x) => x.text.startsWith("Stops at"))!;
+    expect(tripNow(closed, delivery(closed).id, stop.minute + 1)).toMatchObject(
+      { status: "held", speedKmh: 0 },
+    );
+    const thick = withFog(corridor(), "FOG-AGE", 0, 600);
+    thick.disruptions[0]!.effect = { type: "slowdown", speedPercent: 40 };
+    const j = journey(thick, delivery(thick).id)!;
+    const slow = j.steps.find((x) => x.text.startsWith("Slows down"))!;
+    const t = tripNow(thick, delivery(thick).id, slow.minute + 5)!;
+    expect(t.status).toBe("slowed");
+    expect(t.label).toMatch(/^Driving at \d+ km\/h in fog \(normally \d+\)$/);
   });
 });

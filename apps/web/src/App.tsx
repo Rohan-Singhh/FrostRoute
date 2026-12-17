@@ -25,7 +25,13 @@ import type {
   PenaltyOverride,
   PlanProposal,
 } from "../../../packages/contracts/src/index";
-import { forgetRun, loadSavedRun, saveRun, type SavedRun } from "./runStore";
+import {
+  forgetRun,
+  loadSavedRun,
+  saveCosts,
+  saveRun,
+  type SavedRun,
+} from "./runStore";
 import { NetworkPanel } from "./panels/NetworkPanel";
 import { EventLog } from "./panels/EventLog";
 import { FogPanel, type FogRequest } from "./panels/FogPanel";
@@ -206,6 +212,13 @@ function RunWorkspace(props: {
     setDecision((d) => ({ ...d, busy: true }));
     const result = await props.onApprove(proposal.planId, optionId, accepted);
     if (result?.kind === "approved") {
+      if (option) {
+        saveCosts(result.result.receipt.receiptId, {
+          lines: option.costs,
+          totalPaise: option.totalPaise,
+          partial: option.partial,
+        });
+      }
       setPlans({ proposal: null, busy: false, error: null });
       setSelected(null);
       setDecision({
