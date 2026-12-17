@@ -1,13 +1,16 @@
 import type {
   NetworkSnapshot,
+  OptionArrival,
   RateCard,
   RecoveryComparison,
   RecoveryOption,
   Rejection,
   RoadStretches,
+  Shipment,
   WarehouseOps,
 } from "../../../contracts/src/index";
 import { orderImpacts } from "../disruption";
+import { routeTimeline } from "../movement";
 import {
   NO_CHANGE,
   priceQuantities,
@@ -21,6 +24,7 @@ import {
   nodeName,
   orderArrival,
   routeMetres,
+  tripMates,
   tripStart,
   type RoutePlan,
   type TripStart,
@@ -79,6 +83,33 @@ export function priceDraft(
   };
 }
 
+/**
+ * The arrival of another order's load on the same truck if the truck arrives
+ * at `eta`, measured against its arrival without the plan.
+ */
+function passengerArrival(
+  s: NetworkSnapshot,
+  y: Shipment,
+  eta: number,
+): OptionArrival {
+  const order = s.orders.find((o) => o.id === y.orderId)!;
+  const rest = Math.max(
+    0,
+    ...s.shipments
+      .filter((o) => o.orderId === order.id && o.id !== y.id)
+      .map((o) => o.deliveredMinute ?? routeTimeline(s, o).arriveMinute),
+  );
+  const without = Math.max(routeTimeline(s, y).arriveMinute, rest);
+  const arrives = Math.max(eta, rest);
+  return {
+    orderId: order.id,
+    plannedEta: without,
+    eta: arrives,
+    minutesLate: Math.max(0, arrives - order.deadlineMinute),
+    plannedMinutesLate: Math.max(0, without - order.deadlineMinute),
+  };
+}
+
 /** A road plan for one shipment, priced against the rest of its original trip. */
 export function priceRoutePlan(
   s: NetworkSnapshot,
@@ -94,7 +125,18 @@ export function priceRoutePlan(
       0,
     ),
   );
+  // Loads on the same trip ride with this one: same roads, same arrival.
+  // Their orders are only passed by: each is measured against its arrival
+  // without the plan, so a plan may not make one later unapproved.
+  const mates = tripMates(s, x);
+  const riders = [x, ...mates];
   const arrival = orderArrival(s, start, eta);
+  const arrivals = [
+    arrival,
+    ...mates
+      .filter((y) => y.orderId !== undefined && y.orderId !== x.orderId)
+      .map((y) => passengerArrival(s, y, eta)),
+  ];
   const unchanged = plan.route.join(",") === start.remaining.join(",");
   return priceDraft(s, ctx, {
     id: plan.id,
@@ -104,19 +146,17 @@ export function priceRoutePlan(
     changes: {
       reroutes: unchanged
         ? []
-        : [
-            {
-              shipmentId: x.id,
-              vehicleId: x.vehicleId,
-              fromNodeId: start.nodeId,
-              fromMinute: start.minute,
-              route: plan.route,
-            },
-          ],
+        : riders.map((y) => ({
+            shipmentId: y.id,
+            vehicleId: y.vehicleId,
+            fromNodeId: start.nodeId,
+            fromMinute: start.minute,
+            route: plan.route,
+          })),
       newShipments: [],
       stockMoves: [],
     },
-    arrivals: [arrival],
+    arrivals,
     waitingMinutes,
     warnings: plan.warnings,
     quantities: {
@@ -130,13 +170,11 @@ export function priceRoutePlan(
       drivingMinutes: eta - start.baselineEta - waitingMinutes,
       waitingMinutes,
       toll: tollDelta(ctx.rates, ctx.stretches, start.remaining, plan.route),
-      late: [
-        {
-          orderId: arrival.orderId,
-          minutesLate: arrival.minutesLate,
-          plannedMinutesLate: arrival.plannedMinutesLate,
-        },
-      ],
+      late: arrivals.map((a) => ({
+        orderId: a.orderId,
+        minutesLate: a.minutesLate,
+        plannedMinutesLate: a.plannedMinutesLate,
+      })),
     },
   });
 }
@@ -198,7 +236,18 @@ export function shipmentOptions(
   let substitutes: RecoveryOption[] = [];
   let pickups: RecoveryOption[] = [];
   let splits: RecoveryOption[] = [];
-  if (ctx.ops) {
+  // A truck carrying other orders' loads on this trip is not diverted or
+  // emptied for one of them: only plans that move the whole truck apply.
+  const mates = tripMates(s, start.shipment);
+  if (ctx.ops && mates.length) {
+    const truck =
+      s.vehicles.find((v) => v.id === start.shipment.vehicleId)?.name ??
+      start.shipment.vehicleId;
+    const reason = `${truck} also carries ${mates.length === 1 ? "another order's load" : `${mates.length} other orders' loads`} on this trip, so its load is not taken off for one order.`;
+    for (const strategy of ["substitute", "pickup", "split"] as const) {
+      notOffered.push({ strategy, reason });
+    }
+  } else if (ctx.ops) {
     const withOps = { ...ctx, ops: ctx.ops };
     substitutes = substitutePlans(s, start, minute, withOps).map((d) =>
       priceDraft(s, ctx, d),

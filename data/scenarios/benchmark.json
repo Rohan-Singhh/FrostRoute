@@ -1,0 +1,1187 @@
+{
+  "id": "benchmark-corridor",
+  "title": "Benchmark network on the winter corridor (simulated)",
+  "provenance": "Simulated benchmark fixture, not used by the demo. It reuses the demo corridor's OSM-based roads (data/roads.json) unchanged, and adds places only at existing road nodes: Moradabad depot and Bareilly depot stand on the Moradabad and Bareilly junctions of the alternate route. The company, stock, trucks, orders, deadlines and penalties are invented. Orders 1 and 2, Truck 2 and the first three warehouses' shelf stock are the demo's own cast; Agra's capacity is raised from 600 to 800 so it can take a diverted load with the extra stock.",
+  "clockStartLabel": "05:00 IST",
+  "junctionsAsPlaces": [
+    {
+      "junctionId": "J-MBD",
+      "locationId": "WH-M"
+    },
+    {
+      "junctionId": "J-BLY",
+      "locationId": "WH-Y"
+    }
+  ],
+  "scenarioSpace": {
+    "note": "How scripts/benchmark.ts draws each scenario from its seed. Every figure here is a simulation setting, not weather or business data.",
+    "decisionMinute": {
+      "min": 0,
+      "max": 300,
+      "step": 5,
+      "note": "The fog is announced, and every policy decides, at one minute between 05:00 and 10:00 IST."
+    },
+    "kinds": [
+      {
+        "kind": "typical",
+        "weight": 80,
+        "note": "One to three fog events on random belts."
+      },
+      {
+        "kind": "mild",
+        "weight": 10,
+        "note": "One short, light slowdown: the kind of fog a dispatcher can usually wait out."
+      },
+      {
+        "kind": "severe",
+        "weight": 10,
+        "note": "Every belt closed from the decision minute to the end of the day: some loads cannot arrive today whatever is done."
+      }
+    ],
+    "typical": {
+      "events": {
+        "min": 1,
+        "max": 3
+      },
+      "startOffsetMinutes": {
+        "min": 0,
+        "max": 90,
+        "step": 5
+      },
+      "durationMinutes": {
+        "min": 60,
+        "max": 720,
+        "step": 15
+      },
+      "closureShare": 0.4,
+      "slowdownPercent": {
+        "min": 20,
+        "max": 70,
+        "step": 10
+      }
+    },
+    "mild": {
+      "startOffsetMinutes": {
+        "min": 0,
+        "max": 60,
+        "step": 5
+      },
+      "durationMinutes": {
+        "min": 30,
+        "max": 120,
+        "step": 15
+      },
+      "slowdownPercent": {
+        "min": 50,
+        "max": 80,
+        "step": 10
+      }
+    },
+    "competingOrder": {
+      "probability": 0.25,
+      "shareOfAvailable": {
+        "min": 0.5,
+        "max": 1
+      },
+      "note": "Another customer's order (simulated, outside the network) reserves part of one warehouse's free stock of one SKU at the decision minute, as in the demo's conflict test."
+    }
+  },
+  "snapshot": {
+    "locations": [
+      {
+        "id": "WH-A",
+        "kind": "warehouse",
+        "name": "Delhi DC",
+        "lat": 28.52968,
+        "lng": 77.27521
+      },
+      {
+        "id": "WH-B",
+        "kind": "warehouse",
+        "name": "Agra warehouse",
+        "lat": 27.20564,
+        "lng": 78.10612
+      },
+      {
+        "id": "WH-D",
+        "kind": "warehouse",
+        "name": "Kanpur DC",
+        "lat": 26.44986,
+        "lng": 80.32994
+      },
+      {
+        "id": "WH-M",
+        "kind": "warehouse",
+        "name": "Moradabad depot",
+        "lat": 28.84953,
+        "lng": 78.69958
+      },
+      {
+        "id": "WH-Y",
+        "kind": "warehouse",
+        "name": "Bareilly depot",
+        "lat": 28.37999,
+        "lng": 79.40002
+      },
+      {
+        "id": "HUB-H",
+        "kind": "hub",
+        "name": "Etawah transfer hub",
+        "lat": 26.92853,
+        "lng": 79.12654
+      },
+      {
+        "id": "CUST-C",
+        "kind": "customer",
+        "name": "Lucknow city hospital",
+        "lat": 26.84813,
+        "lng": 80.94611
+      },
+      {
+        "id": "CUST-E",
+        "kind": "customer",
+        "name": "Jaipur store",
+        "lat": 26.90996,
+        "lng": 75.79
+      }
+    ],
+    "warehouses": [
+      {
+        "locationId": "WH-A",
+        "storageClasses": ["ambient"],
+        "capacityUnits": 1000,
+        "receivingOpenMinute": 0,
+        "receivingCloseMinute": 1440,
+        "allowsSubstitution": true
+      },
+      {
+        "locationId": "WH-B",
+        "storageClasses": ["ambient"],
+        "capacityUnits": 800,
+        "receivingOpenMinute": 120,
+        "receivingCloseMinute": 1200,
+        "allowsSubstitution": true
+      },
+      {
+        "locationId": "WH-D",
+        "storageClasses": ["ambient", "chilled"],
+        "capacityUnits": 800,
+        "receivingOpenMinute": 0,
+        "receivingCloseMinute": 1440,
+        "allowsSubstitution": true
+      },
+      {
+        "locationId": "WH-M",
+        "storageClasses": ["ambient"],
+        "capacityUnits": 500,
+        "receivingOpenMinute": 120,
+        "receivingCloseMinute": 1260,
+        "allowsSubstitution": true
+      },
+      {
+        "locationId": "WH-Y",
+        "storageClasses": ["ambient"],
+        "capacityUnits": 500,
+        "receivingOpenMinute": 120,
+        "receivingCloseMinute": 1260,
+        "allowsSubstitution": false
+      }
+    ],
+    "skus": [
+      {
+        "id": "SKU-BLANKET",
+        "name": "Thermal blankets, carton of 10",
+        "unitWeightGrams": 12000,
+        "unitVolumeLitres": 60,
+        "storageClass": "ambient",
+        "interchangeable": true
+      },
+      {
+        "id": "SKU-HEATER",
+        "name": "Room heaters, boxed",
+        "unitWeightGrams": 8000,
+        "unitVolumeLitres": 40,
+        "storageClass": "ambient",
+        "interchangeable": false
+      }
+    ],
+    "vehicles": [
+      {
+        "id": "TRK-1",
+        "name": "Truck 1",
+        "capacityGrams": 9000000,
+        "capacityLitres": 30000,
+        "storageClasses": ["ambient"],
+        "locationId": "WH-A",
+        "status": "en-route"
+      },
+      {
+        "id": "TRK-2",
+        "name": "Truck 2",
+        "capacityGrams": 9000000,
+        "capacityLitres": 30000,
+        "storageClasses": ["ambient", "chilled"],
+        "locationId": "WH-D",
+        "status": "idle"
+      },
+      {
+        "id": "TRK-3",
+        "name": "Truck 3",
+        "capacityGrams": 6000000,
+        "capacityLitres": 20000,
+        "storageClasses": ["ambient"],
+        "locationId": "WH-B",
+        "status": "idle"
+      },
+      {
+        "id": "TRK-4",
+        "name": "Truck 4",
+        "capacityGrams": 9000000,
+        "capacityLitres": 30000,
+        "storageClasses": ["ambient"],
+        "locationId": "WH-A",
+        "status": "idle"
+      },
+      {
+        "id": "TRK-5",
+        "name": "Truck 5",
+        "capacityGrams": 9000000,
+        "capacityLitres": 30000,
+        "storageClasses": ["ambient"],
+        "locationId": "WH-B",
+        "status": "idle"
+      },
+      {
+        "id": "TRK-6",
+        "name": "Truck 6",
+        "capacityGrams": 9000000,
+        "capacityLitres": 30000,
+        "storageClasses": ["ambient"],
+        "locationId": "WH-D",
+        "status": "idle"
+      },
+      {
+        "id": "TRK-7",
+        "name": "Truck 7",
+        "capacityGrams": 9000000,
+        "capacityLitres": 30000,
+        "storageClasses": ["ambient"],
+        "locationId": "WH-M",
+        "status": "idle"
+      },
+      {
+        "id": "TRK-8",
+        "name": "Truck 8",
+        "capacityGrams": 9000000,
+        "capacityLitres": 30000,
+        "storageClasses": ["ambient"],
+        "locationId": "WH-Y",
+        "status": "idle"
+      },
+      {
+        "id": "TRK-9",
+        "name": "Truck 9",
+        "capacityGrams": 9000000,
+        "capacityLitres": 30000,
+        "storageClasses": ["ambient"],
+        "locationId": "WH-A",
+        "status": "idle"
+      },
+      {
+        "id": "TRK-10",
+        "name": "Truck 10",
+        "capacityGrams": 9000000,
+        "capacityLitres": 30000,
+        "storageClasses": ["ambient"],
+        "locationId": "WH-D",
+        "status": "en-route"
+      },
+      {
+        "id": "TRK-11",
+        "name": "Truck 11",
+        "capacityGrams": 9000000,
+        "capacityLitres": 30000,
+        "storageClasses": ["ambient"],
+        "locationId": "WH-A",
+        "status": "idle"
+      },
+      {
+        "id": "TRK-12",
+        "name": "Truck 12",
+        "capacityGrams": 9000000,
+        "capacityLitres": 30000,
+        "storageClasses": ["ambient"],
+        "locationId": "WH-B",
+        "status": "idle"
+      },
+      {
+        "id": "TRK-13",
+        "name": "Truck 13",
+        "capacityGrams": 9000000,
+        "capacityLitres": 30000,
+        "storageClasses": ["ambient"],
+        "locationId": "WH-Y",
+        "status": "idle"
+      },
+      {
+        "id": "TRK-14",
+        "name": "Truck 14",
+        "capacityGrams": 9000000,
+        "capacityLitres": 30000,
+        "storageClasses": ["ambient"],
+        "locationId": "WH-M",
+        "status": "idle"
+      },
+      {
+        "id": "TRK-15",
+        "name": "Truck 15",
+        "capacityGrams": 9000000,
+        "capacityLitres": 30000,
+        "storageClasses": ["ambient"],
+        "locationId": "WH-B",
+        "status": "idle"
+      }
+    ],
+    "stock": [
+      {
+        "warehouseId": "WH-A",
+        "skuId": "SKU-BLANKET",
+        "available": 200,
+        "reserved": 440,
+        "stored": 0
+      },
+      {
+        "warehouseId": "WH-A",
+        "skuId": "SKU-HEATER",
+        "available": 60,
+        "reserved": 120,
+        "stored": 0
+      },
+      {
+        "warehouseId": "WH-B",
+        "skuId": "SKU-BLANKET",
+        "available": 300,
+        "reserved": 150,
+        "stored": 0
+      },
+      {
+        "warehouseId": "WH-B",
+        "skuId": "SKU-HEATER",
+        "available": 40,
+        "reserved": 110,
+        "stored": 0
+      },
+      {
+        "warehouseId": "WH-D",
+        "skuId": "SKU-BLANKET",
+        "available": 150,
+        "reserved": 80,
+        "stored": 0
+      },
+      {
+        "warehouseId": "WH-D",
+        "skuId": "SKU-HEATER",
+        "available": 20,
+        "reserved": 30,
+        "stored": 0
+      },
+      {
+        "warehouseId": "WH-M",
+        "skuId": "SKU-BLANKET",
+        "available": 120,
+        "reserved": 100,
+        "stored": 0
+      },
+      {
+        "warehouseId": "WH-M",
+        "skuId": "SKU-HEATER",
+        "available": 0,
+        "reserved": 50,
+        "stored": 0
+      },
+      {
+        "warehouseId": "WH-Y",
+        "skuId": "SKU-BLANKET",
+        "available": 80,
+        "reserved": 210,
+        "stored": 0
+      },
+      {
+        "warehouseId": "WH-Y",
+        "skuId": "SKU-HEATER",
+        "available": 0,
+        "reserved": 60,
+        "stored": 0
+      }
+    ],
+    "orders": [
+      {
+        "id": "ORD-1",
+        "customerId": "CUST-C",
+        "skuId": "SKU-BLANKET",
+        "quantity": 100,
+        "earliestMinute": 0,
+        "deadlineMinute": 690,
+        "deadlineType": "hard",
+        "priority": "priority",
+        "divisible": true,
+        "latePenaltyPaisePerHour": 50000
+      },
+      {
+        "id": "ORD-2",
+        "customerId": "CUST-E",
+        "skuId": "SKU-BLANKET",
+        "quantity": 60,
+        "earliestMinute": 120,
+        "deadlineMinute": 600,
+        "deadlineType": "soft",
+        "priority": "standard",
+        "divisible": false,
+        "latePenaltyPaisePerHour": 30000
+      },
+      {
+        "id": "ORD-3",
+        "customerId": "CUST-C",
+        "skuId": "SKU-BLANKET",
+        "quantity": 70,
+        "earliestMinute": 0,
+        "deadlineMinute": 960,
+        "deadlineType": "soft",
+        "priority": "standard",
+        "divisible": true,
+        "latePenaltyPaisePerHour": 30000
+      },
+      {
+        "id": "ORD-4",
+        "customerId": "CUST-C",
+        "skuId": "SKU-BLANKET",
+        "quantity": 50,
+        "earliestMinute": 0,
+        "deadlineMinute": 1000,
+        "deadlineType": "hard",
+        "priority": "priority",
+        "divisible": false,
+        "latePenaltyPaisePerHour": 60000
+      },
+      {
+        "id": "ORD-5",
+        "customerId": "CUST-C",
+        "skuId": "SKU-HEATER",
+        "quantity": 40,
+        "earliestMinute": 0,
+        "deadlineMinute": 1020,
+        "deadlineType": "soft",
+        "priority": "standard",
+        "divisible": false,
+        "latePenaltyPaisePerHour": 20000
+      },
+      {
+        "id": "ORD-6",
+        "customerId": "CUST-C",
+        "skuId": "SKU-HEATER",
+        "quantity": 80,
+        "earliestMinute": 0,
+        "deadlineMinute": 540,
+        "deadlineType": "hard",
+        "priority": "priority",
+        "divisible": false,
+        "latePenaltyPaisePerHour": 50000
+      },
+      {
+        "id": "ORD-7",
+        "customerId": "CUST-C",
+        "skuId": "SKU-BLANKET",
+        "quantity": 50,
+        "earliestMinute": 0,
+        "deadlineMinute": 420,
+        "deadlineType": "soft",
+        "priority": "standard",
+        "divisible": true,
+        "latePenaltyPaisePerHour": 20000
+      },
+      {
+        "id": "ORD-8",
+        "customerId": "CUST-C",
+        "skuId": "SKU-BLANKET",
+        "quantity": 30,
+        "earliestMinute": 0,
+        "deadlineMinute": 450,
+        "deadlineType": "hard",
+        "priority": "priority",
+        "divisible": false,
+        "latePenaltyPaisePerHour": 40000
+      },
+      {
+        "id": "ORD-9",
+        "customerId": "CUST-C",
+        "skuId": "SKU-HEATER",
+        "quantity": 30,
+        "earliestMinute": 0,
+        "deadlineMinute": 480,
+        "deadlineType": "soft",
+        "priority": "standard",
+        "divisible": false,
+        "latePenaltyPaisePerHour": 20000
+      },
+      {
+        "id": "ORD-10",
+        "customerId": "CUST-C",
+        "skuId": "SKU-BLANKET",
+        "quantity": 60,
+        "earliestMinute": 0,
+        "deadlineMinute": 720,
+        "deadlineType": "soft",
+        "priority": "standard",
+        "divisible": true,
+        "latePenaltyPaisePerHour": 30000
+      },
+      {
+        "id": "ORD-11",
+        "customerId": "CUST-C",
+        "skuId": "SKU-BLANKET",
+        "quantity": 40,
+        "earliestMinute": 0,
+        "deadlineMinute": 750,
+        "deadlineType": "hard",
+        "priority": "priority",
+        "divisible": false,
+        "latePenaltyPaisePerHour": 50000
+      },
+      {
+        "id": "ORD-12",
+        "customerId": "CUST-C",
+        "skuId": "SKU-HEATER",
+        "quantity": 50,
+        "earliestMinute": 0,
+        "deadlineMinute": 780,
+        "deadlineType": "soft",
+        "priority": "standard",
+        "divisible": false,
+        "latePenaltyPaisePerHour": 20000
+      },
+      {
+        "id": "ORD-13",
+        "customerId": "CUST-C",
+        "skuId": "SKU-BLANKET",
+        "quantity": 60,
+        "earliestMinute": 0,
+        "deadlineMinute": 660,
+        "deadlineType": "hard",
+        "priority": "priority",
+        "divisible": true,
+        "latePenaltyPaisePerHour": 50000
+      },
+      {
+        "id": "ORD-14",
+        "customerId": "CUST-C",
+        "skuId": "SKU-BLANKET",
+        "quantity": 40,
+        "earliestMinute": 0,
+        "deadlineMinute": 720,
+        "deadlineType": "soft",
+        "priority": "standard",
+        "divisible": true,
+        "latePenaltyPaisePerHour": 20000
+      },
+      {
+        "id": "ORD-15",
+        "customerId": "CUST-C",
+        "skuId": "SKU-HEATER",
+        "quantity": 30,
+        "earliestMinute": 0,
+        "deadlineMinute": 760,
+        "deadlineType": "soft",
+        "priority": "standard",
+        "divisible": false,
+        "latePenaltyPaisePerHour": 20000
+      },
+      {
+        "id": "ORD-16",
+        "customerId": "CUST-E",
+        "skuId": "SKU-BLANKET",
+        "quantity": 70,
+        "earliestMinute": 0,
+        "deadlineMinute": 760,
+        "deadlineType": "soft",
+        "priority": "standard",
+        "divisible": true,
+        "latePenaltyPaisePerHour": 30000
+      },
+      {
+        "id": "ORD-17",
+        "customerId": "CUST-E",
+        "skuId": "SKU-BLANKET",
+        "quantity": 50,
+        "earliestMinute": 0,
+        "deadlineMinute": 780,
+        "deadlineType": "hard",
+        "priority": "priority",
+        "divisible": false,
+        "latePenaltyPaisePerHour": 50000
+      },
+      {
+        "id": "ORD-18",
+        "customerId": "CUST-E",
+        "skuId": "SKU-HEATER",
+        "quantity": 40,
+        "earliestMinute": 0,
+        "deadlineMinute": 820,
+        "deadlineType": "soft",
+        "priority": "standard",
+        "divisible": false,
+        "latePenaltyPaisePerHour": 20000
+      },
+      {
+        "id": "ORD-19",
+        "customerId": "CUST-E",
+        "skuId": "SKU-BLANKET",
+        "quantity": 30,
+        "earliestMinute": 0,
+        "deadlineMinute": 840,
+        "deadlineType": "soft",
+        "priority": "standard",
+        "divisible": true,
+        "latePenaltyPaisePerHour": 20000
+      },
+      {
+        "id": "ORD-20",
+        "customerId": "CUST-E",
+        "skuId": "SKU-BLANKET",
+        "quantity": 80,
+        "earliestMinute": 0,
+        "deadlineMinute": 930,
+        "deadlineType": "soft",
+        "priority": "standard",
+        "divisible": true,
+        "latePenaltyPaisePerHour": 30000
+      },
+      {
+        "id": "ORD-21",
+        "customerId": "CUST-C",
+        "skuId": "SKU-BLANKET",
+        "quantity": 80,
+        "earliestMinute": 0,
+        "deadlineMinute": 930,
+        "deadlineType": "hard",
+        "priority": "priority",
+        "divisible": true,
+        "latePenaltyPaisePerHour": 50000
+      },
+      {
+        "id": "ORD-22",
+        "customerId": "CUST-C",
+        "skuId": "SKU-BLANKET",
+        "quantity": 60,
+        "earliestMinute": 0,
+        "deadlineMinute": 960,
+        "deadlineType": "soft",
+        "priority": "standard",
+        "divisible": true,
+        "latePenaltyPaisePerHour": 30000
+      },
+      {
+        "id": "ORD-23",
+        "customerId": "CUST-C",
+        "skuId": "SKU-HEATER",
+        "quantity": 40,
+        "earliestMinute": 0,
+        "deadlineMinute": 1020,
+        "deadlineType": "soft",
+        "priority": "standard",
+        "divisible": false,
+        "latePenaltyPaisePerHour": 20000
+      },
+      {
+        "id": "ORD-24",
+        "customerId": "CUST-C",
+        "skuId": "SKU-BLANKET",
+        "quantity": 30,
+        "earliestMinute": 0,
+        "deadlineMinute": 1080,
+        "deadlineType": "soft",
+        "priority": "standard",
+        "divisible": true,
+        "latePenaltyPaisePerHour": 20000
+      },
+      {
+        "id": "ORD-25",
+        "customerId": "CUST-E",
+        "skuId": "SKU-BLANKET",
+        "quantity": 50,
+        "earliestMinute": 0,
+        "deadlineMinute": 780,
+        "deadlineType": "soft",
+        "priority": "standard",
+        "divisible": true,
+        "latePenaltyPaisePerHour": 20000
+      },
+      {
+        "id": "ORD-26",
+        "customerId": "CUST-E",
+        "skuId": "SKU-BLANKET",
+        "quantity": 40,
+        "earliestMinute": 0,
+        "deadlineMinute": 800,
+        "deadlineType": "hard",
+        "priority": "priority",
+        "divisible": false,
+        "latePenaltyPaisePerHour": 50000
+      },
+      {
+        "id": "ORD-27",
+        "customerId": "CUST-E",
+        "skuId": "SKU-HEATER",
+        "quantity": 30,
+        "earliestMinute": 0,
+        "deadlineMinute": 840,
+        "deadlineType": "soft",
+        "priority": "standard",
+        "divisible": false,
+        "latePenaltyPaisePerHour": 20000
+      },
+      {
+        "id": "ORD-28",
+        "customerId": "CUST-C",
+        "skuId": "SKU-BLANKET",
+        "quantity": 50,
+        "earliestMinute": 0,
+        "deadlineMinute": 990,
+        "deadlineType": "soft",
+        "priority": "standard",
+        "divisible": true,
+        "latePenaltyPaisePerHour": 20000
+      },
+      {
+        "id": "ORD-29",
+        "customerId": "CUST-C",
+        "skuId": "SKU-BLANKET",
+        "quantity": 60,
+        "earliestMinute": 0,
+        "deadlineMinute": 1020,
+        "deadlineType": "hard",
+        "priority": "priority",
+        "divisible": true,
+        "latePenaltyPaisePerHour": 50000
+      },
+      {
+        "id": "ORD-30",
+        "customerId": "CUST-C",
+        "skuId": "SKU-HEATER",
+        "quantity": 30,
+        "earliestMinute": 0,
+        "deadlineMinute": 1080,
+        "deadlineType": "soft",
+        "priority": "standard",
+        "divisible": false,
+        "latePenaltyPaisePerHour": 20000
+      }
+    ],
+    "shipments": [
+      {
+        "id": "SHP-1",
+        "orderId": "ORD-1",
+        "skuId": "SKU-BLANKET",
+        "quantity": 100,
+        "originId": "WH-A",
+        "destinationId": "CUST-C",
+        "vehicleId": "TRK-1",
+        "status": "in-transit",
+        "route": [
+          "E-A-GRN",
+          "E-GRN-JWR",
+          "E-JWR-MTR",
+          "E-MTR-B",
+          "E-B-H",
+          "E-H-KNJ",
+          "E-KNJ-LKO",
+          "E-LKO-C"
+        ],
+        "departMinute": 0
+      },
+      {
+        "id": "SHP-2",
+        "orderId": "ORD-2",
+        "skuId": "SKU-BLANKET",
+        "quantity": 60,
+        "originId": "WH-B",
+        "destinationId": "CUST-E",
+        "vehicleId": "TRK-3",
+        "status": "planned",
+        "route": ["E-B-E"],
+        "departMinute": 120
+      },
+      {
+        "id": "SHP-3",
+        "orderId": "ORD-3",
+        "skuId": "SKU-BLANKET",
+        "quantity": 70,
+        "originId": "WH-A",
+        "destinationId": "CUST-C",
+        "vehicleId": "TRK-4",
+        "status": "planned",
+        "route": ["E-A-MBD", "E-MBD-BLY", "E-BLY-C"],
+        "departMinute": 20
+      },
+      {
+        "id": "SHP-4",
+        "orderId": "ORD-4",
+        "skuId": "SKU-BLANKET",
+        "quantity": 50,
+        "originId": "WH-A",
+        "destinationId": "CUST-C",
+        "vehicleId": "TRK-4",
+        "status": "planned",
+        "route": ["E-A-MBD", "E-MBD-BLY", "E-BLY-C"],
+        "departMinute": 20
+      },
+      {
+        "id": "SHP-5",
+        "orderId": "ORD-5",
+        "skuId": "SKU-HEATER",
+        "quantity": 40,
+        "originId": "WH-A",
+        "destinationId": "CUST-C",
+        "vehicleId": "TRK-4",
+        "status": "planned",
+        "route": ["E-A-MBD", "E-MBD-BLY", "E-BLY-C"],
+        "departMinute": 20
+      },
+      {
+        "id": "SHP-6",
+        "orderId": "ORD-6",
+        "skuId": "SKU-HEATER",
+        "quantity": 80,
+        "originId": "WH-B",
+        "destinationId": "CUST-C",
+        "vehicleId": "TRK-5",
+        "status": "planned",
+        "route": ["E-B-H", "E-H-KNJ", "E-KNJ-LKO", "E-LKO-C"],
+        "departMinute": 90
+      },
+      {
+        "id": "SHP-7",
+        "orderId": "ORD-7",
+        "skuId": "SKU-BLANKET",
+        "quantity": 50,
+        "originId": "WH-D",
+        "destinationId": "CUST-C",
+        "vehicleId": "TRK-6",
+        "status": "planned",
+        "route": ["E-D-C"],
+        "departMinute": 240
+      },
+      {
+        "id": "SHP-8",
+        "orderId": "ORD-8",
+        "skuId": "SKU-BLANKET",
+        "quantity": 30,
+        "originId": "WH-D",
+        "destinationId": "CUST-C",
+        "vehicleId": "TRK-6",
+        "status": "planned",
+        "route": ["E-D-C"],
+        "departMinute": 240
+      },
+      {
+        "id": "SHP-9",
+        "orderId": "ORD-9",
+        "skuId": "SKU-HEATER",
+        "quantity": 30,
+        "originId": "WH-D",
+        "destinationId": "CUST-C",
+        "vehicleId": "TRK-6",
+        "status": "planned",
+        "route": ["E-D-C"],
+        "departMinute": 240
+      },
+      {
+        "id": "SHP-10",
+        "orderId": "ORD-10",
+        "skuId": "SKU-BLANKET",
+        "quantity": 60,
+        "originId": "WH-M",
+        "destinationId": "CUST-C",
+        "vehicleId": "TRK-7",
+        "status": "planned",
+        "route": ["E-MBD-BLY", "E-BLY-C"],
+        "departMinute": 60
+      },
+      {
+        "id": "SHP-11",
+        "orderId": "ORD-11",
+        "skuId": "SKU-BLANKET",
+        "quantity": 40,
+        "originId": "WH-M",
+        "destinationId": "CUST-C",
+        "vehicleId": "TRK-7",
+        "status": "planned",
+        "route": ["E-MBD-BLY", "E-BLY-C"],
+        "departMinute": 60
+      },
+      {
+        "id": "SHP-12",
+        "orderId": "ORD-12",
+        "skuId": "SKU-HEATER",
+        "quantity": 50,
+        "originId": "WH-M",
+        "destinationId": "CUST-C",
+        "vehicleId": "TRK-7",
+        "status": "planned",
+        "route": ["E-MBD-BLY", "E-BLY-C"],
+        "departMinute": 60
+      },
+      {
+        "id": "SHP-13",
+        "orderId": "ORD-13",
+        "skuId": "SKU-BLANKET",
+        "quantity": 60,
+        "originId": "WH-Y",
+        "destinationId": "CUST-C",
+        "vehicleId": "TRK-8",
+        "status": "planned",
+        "route": ["E-BLY-C"],
+        "departMinute": 180
+      },
+      {
+        "id": "SHP-14",
+        "orderId": "ORD-14",
+        "skuId": "SKU-BLANKET",
+        "quantity": 40,
+        "originId": "WH-Y",
+        "destinationId": "CUST-C",
+        "vehicleId": "TRK-8",
+        "status": "planned",
+        "route": ["E-BLY-C"],
+        "departMinute": 180
+      },
+      {
+        "id": "SHP-15",
+        "orderId": "ORD-15",
+        "skuId": "SKU-HEATER",
+        "quantity": 30,
+        "originId": "WH-Y",
+        "destinationId": "CUST-C",
+        "vehicleId": "TRK-8",
+        "status": "planned",
+        "route": ["E-BLY-C"],
+        "departMinute": 180
+      },
+      {
+        "id": "SHP-16",
+        "orderId": "ORD-16",
+        "skuId": "SKU-BLANKET",
+        "quantity": 70,
+        "originId": "WH-A",
+        "destinationId": "CUST-E",
+        "vehicleId": "TRK-9",
+        "status": "planned",
+        "route": ["E-A-GRN", "E-GRN-JWR", "E-JWR-MTR", "E-MTR-B", "E-B-E"],
+        "departMinute": 30
+      },
+      {
+        "id": "SHP-17",
+        "orderId": "ORD-17",
+        "skuId": "SKU-BLANKET",
+        "quantity": 50,
+        "originId": "WH-A",
+        "destinationId": "CUST-E",
+        "vehicleId": "TRK-9",
+        "status": "planned",
+        "route": ["E-A-GRN", "E-GRN-JWR", "E-JWR-MTR", "E-MTR-B", "E-B-E"],
+        "departMinute": 30
+      },
+      {
+        "id": "SHP-18",
+        "orderId": "ORD-18",
+        "skuId": "SKU-HEATER",
+        "quantity": 40,
+        "originId": "WH-A",
+        "destinationId": "CUST-E",
+        "vehicleId": "TRK-9",
+        "status": "planned",
+        "route": ["E-A-GRN", "E-GRN-JWR", "E-JWR-MTR", "E-MTR-B", "E-B-E"],
+        "departMinute": 30
+      },
+      {
+        "id": "SHP-19",
+        "orderId": "ORD-19",
+        "skuId": "SKU-BLANKET",
+        "quantity": 30,
+        "originId": "WH-A",
+        "destinationId": "CUST-E",
+        "vehicleId": "TRK-9",
+        "status": "planned",
+        "route": ["E-A-GRN", "E-GRN-JWR", "E-JWR-MTR", "E-MTR-B", "E-B-E"],
+        "departMinute": 30
+      },
+      {
+        "id": "SHP-20",
+        "orderId": "ORD-20",
+        "skuId": "SKU-BLANKET",
+        "quantity": 80,
+        "originId": "WH-D",
+        "destinationId": "CUST-E",
+        "vehicleId": "TRK-10",
+        "status": "in-transit",
+        "route": ["E-H-D", "E-B-H", "E-B-E"],
+        "departMinute": 0
+      },
+      {
+        "id": "SHP-21",
+        "orderId": "ORD-21",
+        "skuId": "SKU-BLANKET",
+        "quantity": 80,
+        "originId": "WH-A",
+        "destinationId": "CUST-C",
+        "vehicleId": "TRK-11",
+        "status": "planned",
+        "route": [
+          "E-A-GRN",
+          "E-GRN-JWR",
+          "E-JWR-MTR",
+          "E-MTR-B",
+          "E-B-H",
+          "E-H-KNJ",
+          "E-KNJ-LKO",
+          "E-LKO-C"
+        ],
+        "departMinute": 240
+      },
+      {
+        "id": "SHP-22",
+        "orderId": "ORD-22",
+        "skuId": "SKU-BLANKET",
+        "quantity": 60,
+        "originId": "WH-A",
+        "destinationId": "CUST-C",
+        "vehicleId": "TRK-11",
+        "status": "planned",
+        "route": [
+          "E-A-GRN",
+          "E-GRN-JWR",
+          "E-JWR-MTR",
+          "E-MTR-B",
+          "E-B-H",
+          "E-H-KNJ",
+          "E-KNJ-LKO",
+          "E-LKO-C"
+        ],
+        "departMinute": 240
+      },
+      {
+        "id": "SHP-23",
+        "orderId": "ORD-23",
+        "skuId": "SKU-HEATER",
+        "quantity": 40,
+        "originId": "WH-A",
+        "destinationId": "CUST-C",
+        "vehicleId": "TRK-11",
+        "status": "planned",
+        "route": [
+          "E-A-GRN",
+          "E-GRN-JWR",
+          "E-JWR-MTR",
+          "E-MTR-B",
+          "E-B-H",
+          "E-H-KNJ",
+          "E-KNJ-LKO",
+          "E-LKO-C"
+        ],
+        "departMinute": 240
+      },
+      {
+        "id": "SHP-24",
+        "orderId": "ORD-24",
+        "skuId": "SKU-BLANKET",
+        "quantity": 30,
+        "originId": "WH-A",
+        "destinationId": "CUST-C",
+        "vehicleId": "TRK-11",
+        "status": "planned",
+        "route": [
+          "E-A-GRN",
+          "E-GRN-JWR",
+          "E-JWR-MTR",
+          "E-MTR-B",
+          "E-B-H",
+          "E-H-KNJ",
+          "E-KNJ-LKO",
+          "E-LKO-C"
+        ],
+        "departMinute": 240
+      },
+      {
+        "id": "SHP-25",
+        "orderId": "ORD-25",
+        "skuId": "SKU-BLANKET",
+        "quantity": 50,
+        "originId": "WH-B",
+        "destinationId": "CUST-E",
+        "vehicleId": "TRK-12",
+        "status": "planned",
+        "route": ["E-B-E"],
+        "departMinute": 300
+      },
+      {
+        "id": "SHP-26",
+        "orderId": "ORD-26",
+        "skuId": "SKU-BLANKET",
+        "quantity": 40,
+        "originId": "WH-B",
+        "destinationId": "CUST-E",
+        "vehicleId": "TRK-12",
+        "status": "planned",
+        "route": ["E-B-E"],
+        "departMinute": 300
+      },
+      {
+        "id": "SHP-27",
+        "orderId": "ORD-27",
+        "skuId": "SKU-HEATER",
+        "quantity": 30,
+        "originId": "WH-B",
+        "destinationId": "CUST-E",
+        "vehicleId": "TRK-12",
+        "status": "planned",
+        "route": ["E-B-E"],
+        "departMinute": 300
+      },
+      {
+        "id": "SHP-28",
+        "orderId": "ORD-28",
+        "skuId": "SKU-BLANKET",
+        "quantity": 50,
+        "originId": "WH-Y",
+        "destinationId": "CUST-C",
+        "vehicleId": "TRK-13",
+        "status": "planned",
+        "route": ["E-BLY-C"],
+        "departMinute": 480
+      },
+      {
+        "id": "SHP-29",
+        "orderId": "ORD-29",
+        "skuId": "SKU-BLANKET",
+        "quantity": 60,
+        "originId": "WH-Y",
+        "destinationId": "CUST-C",
+        "vehicleId": "TRK-13",
+        "status": "planned",
+        "route": ["E-BLY-C"],
+        "departMinute": 480
+      },
+      {
+        "id": "SHP-30",
+        "orderId": "ORD-30",
+        "skuId": "SKU-HEATER",
+        "quantity": 30,
+        "originId": "WH-Y",
+        "destinationId": "CUST-C",
+        "vehicleId": "TRK-13",
+        "status": "planned",
+        "route": ["E-BLY-C"],
+        "departMinute": 480
+      }
+    ]
+  }
+}

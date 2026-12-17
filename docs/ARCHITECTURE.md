@@ -124,6 +124,11 @@ One run is one DynamoDB partition, so a run is read with a single strongly consi
 
 - **IAM.** The approval transaction uses `PutItem`, `UpdateItem`, `DeleteItem` and `ConditionCheckItem` through `TransactWriteItems`, which DynamoDB authorises per item with those actions, and reads with `Query` and `GetItem`. The Lambda's policy in `infra/template.yaml` already grants all of them, so no change was needed. The idempotency key travels in the JSON body, so CORS needs no new header.
 
-## Next checkpoints
+## Benchmark
 
-1. A seeded benchmark against baseline policies, with measured results.
+- `scripts/benchmark.ts` — `npm run benchmark -- --runs 100 --seed 17` (or `node scripts/benchmark.ts --runs 100 --seed 17`; `--out file.json` writes every result). The engine is written for bundlers, so the script bundles `scripts/lib/benchmark.ts` with the same esbuild as the Lambda build into a temporary file, runs it locally and deletes it. It calls nothing over the network and exits non-zero if any scenario fails an invariant.
+- `scripts/lib/benchmark.ts` — the benchmark itself, shared with the tests: the fixture builder (the corridor's roads with two junctions turned into depots), the seeded scenario generator (mulberry32, one generator per scenario derived from the seed and its index, so scenario 7 is the same in a run of 10 or 1,000), the three policies (`decide`), the end-of-day execution and scoring with its invariant checks (`execute`), and the summary, comparisons, digest and report. Randomness lives only here; the engine stays deterministic.
+- `data/scenarios/benchmark.json` — the larger simulated fixture (5 warehouses, 15 trucks, 30 orders) and the scenario space the generator draws from.
+- `tests/scenarios/invariants.test.ts` — the policies on the worked example (hand-checkable rupees, a day where waiting wins, a day with no possible recovery), the fixture's construction, shared trucks, the generator, and a seeded sample run twice with identical non-timing results and no violation.
+- `trip.ts` `tripMates` — the other loads on a shipment's trip (same truck, origin, departure, roads and holds). Road plans move them together (`priceRoutePlan`), `rejectionsFor` rules out a plan that would split a truck, and `shipmentOptions` does not offer substitution, pickup or a split for a shared truck. The demo corridor has one load per truck, so its plans are unchanged.
+- Results and how to read them: [results](results.md).

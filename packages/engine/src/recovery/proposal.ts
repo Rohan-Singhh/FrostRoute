@@ -95,6 +95,17 @@ export function planStops(
         units: units(r.handover.fromShipmentId),
       });
     } else {
+      // Loads sharing a truck take the new route together: one stop.
+      const same = stops.find(
+        (p) =>
+          p.vehicleId === r.vehicleId &&
+          p.nodeId === r.fromNodeId &&
+          p.action === "new-route",
+      );
+      if (same) {
+        same.units += units(r.shipmentId);
+        continue;
+      }
       stops.push({
         vehicleId: r.vehicleId,
         nodeId: r.fromNodeId,

@@ -13,6 +13,7 @@ import {
 } from "../../../contracts/src/index";
 import { routeTimeline } from "../movement";
 import { penalty } from "./cost";
+import { tripMates } from "./trip";
 
 /**
  * Whether a plan can be carried out, with reasons a dispatcher can read.
@@ -526,6 +527,27 @@ export function rejectionsFor(
   ops?: WarehouseOps,
 ): Rejection[] {
   const out: Rejection[] = [];
+  // A truck moves as one: every load on a rerouted trip must get the same
+  // roads and destination, or the plan would split the truck.
+  for (const r of plan.changes.reroutes) {
+    const x = s.shipments.find((sh) => sh.id === r.shipmentId);
+    if (!x) continue;
+    const apart = tripMates(s, x).filter((y) => {
+      const m = plan.changes.reroutes.find((o) => o.shipmentId === y.id);
+      return (
+        !m ||
+        m.route.join(",") !== r.route.join(",") ||
+        m.destinationId !== r.destinationId ||
+        m.fromNodeId !== r.fromNodeId
+      );
+    });
+    if (apart.length) {
+      out.push({
+        code: "invalid",
+        message: `${vehicleName(s, r.vehicleId)} also carries other orders' loads on this trip; a plan must move them together.`,
+      });
+    }
+  }
   for (const r of plan.changes.reroutes) {
     // Waiting keeps to the planned roads and holds until a closure lifts.
     if (plan.strategy !== "wait") {

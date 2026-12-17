@@ -106,6 +106,34 @@ export function tripStart(
   };
 }
 
+/**
+ * The other loads riding on the same trip as a shipment: undelivered
+ * shipments on the same truck with the same origin, departure, roads and
+ * holds. They move as one, so a plan that changes the truck's roads must
+ * change theirs too, and a plan may not divert one load of a shared truck.
+ * (The demo corridor carries one load per truck; larger fixtures may not.)
+ */
+export function tripMates(s: NetworkSnapshot, x: Shipment): Shipment[] {
+  if (x.handoff) return [];
+  const key = (y: Shipment) =>
+    JSON.stringify([
+      y.status,
+      y.originId,
+      y.departMinute,
+      y.route,
+      y.notBefore ?? [],
+    ]);
+  const mine = key(x);
+  return s.shipments.filter(
+    (y) =>
+      y.id !== x.id &&
+      y.vehicleId === x.vehicleId &&
+      y.status !== "delivered" &&
+      !y.handoff &&
+      key(y) === mine,
+  );
+}
+
 /** A way to finish a shipment's trip on the roads, before it is priced. */
 export interface RoutePlan {
   id: string;

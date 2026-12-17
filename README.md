@@ -27,6 +27,7 @@ Open the address Vite prints and choose **Start a run**, then **Play**. The chip
 | `npm run infra:validate` | Lints `infra/template.yaml` with SAM                                                                                                                                                                                                                                                                                                         |
 | `npm run format`         | Formats source, tests and scripts                                                                                                                                                                                                                                                                                                            |
 | `npm run roads`          | Rebuilds the road data (roads, fog belts, named road stretches) from the stored OSRM capture. `node scripts/capture-roads.ts --fetch` captures it again (needs network access to the OSRM server).                                                                                                                                           |
+| `npm run benchmark`      | Seeded fog scenarios on a larger simulated network through three policies: cost, orders on time and unfulfilled, extra km, violations, p95 decision time. `npm run benchmark -- --runs 100 --seed 17` (PowerShell 5.1: `node scripts/benchmark.ts --runs 100 --seed 17`). [Results](docs/results.md)                                         |
 
 ## Deploy to AWS
 

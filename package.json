@@ -19,6 +19,7 @@
     "seed": "node scripts/seed.ts",
     "smoke": "node scripts/smoke.ts",
     "roads": "node scripts/capture-roads.ts",
+    "benchmark": "node scripts/benchmark.ts",
     "infra:validate": "sam validate --lint -t infra/template.yaml"
   },
   "devDependencies": {
