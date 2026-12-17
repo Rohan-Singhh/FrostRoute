@@ -13,10 +13,11 @@ import {
   validateNetwork,
   type LngLat,
 } from "../../packages/engine/src/index";
-import { loadFixture } from "../../apps/api/src/fixtures";
+import { synthetic } from "../fixtures/synthetic";
 
-const snapshot = (): NetworkSnapshot =>
-  structuredClone(loadFixture("winter-corridor")!.snapshot);
+// Engine mechanics run on the small synthetic network, whose travel times are
+// round numbers. The demo corridor has its own tests in tests/scenarios.
+const snapshot = (): NetworkSnapshot => synthetic();
 const shipment = (s: NetworkSnapshot, id: string) =>
   s.shipments.find((x) => x.id === id)!;
 const metresBetween = (a: LngLat, b: LngLat) => haversineMetres(a, b);
@@ -45,7 +46,7 @@ describe("road network data", () => {
     expect([...seen].sort()).toEqual(nodes.sort());
   });
 
-  it("offers an alternate corridor from Ambala to Okhla that avoids NH44", () => {
+  it("offers an alternate path from B to C that avoids the main road", () => {
     const s = snapshot();
     const alternate = routeTimeline(s, {
       id: "ALT",
@@ -54,8 +55,8 @@ describe("road network data", () => {
       route: ["E-B-YNR", "E-YNR-SML", "E-SML-C"],
       departMinute: 0,
     });
-    const nh44 = new Set(["E-B-KNL", "E-KNL-H", "E-H-D", "E-D-C"]);
-    expect(alternate.legs.every((l) => !nh44.has(l.edge.id))).toBe(true);
+    const main = new Set(["E-B-KNL", "E-KNL-H", "E-H-D", "E-D-C"]);
+    expect(alternate.legs.every((l) => !main.has(l.edge.id))).toBe(true);
     expect(alternate.arriveMinute).toBeGreaterThan(0);
   });
 
@@ -68,7 +69,7 @@ describe("road network data", () => {
 });
 
 describe("routeTimeline", () => {
-  it("lays SHP-1 from Ludhiana to Okhla, arriving at 500 minutes", () => {
+  it("lays SHP-1 from A to C, arriving at 500 minutes", () => {
     const t = routeTimeline(snapshot(), shipment(snapshot(), "SHP-1"));
     expect(t.legs.map((l) => l.toNode)).toEqual([
       "J-RJP",
@@ -91,8 +92,8 @@ describe("routeTimeline", () => {
       route: ["E-D-C"],
       departMinute: 10,
     });
-    const okhla = s.locations.find((l) => l.id === "CUST-C")!;
-    expect(t.legs[0]!.coordinates[0]).toEqual([okhla.lng, okhla.lat]);
+    const c = s.locations.find((l) => l.id === "CUST-C")!;
+    expect(t.legs[0]!.coordinates[0]).toEqual([c.lng, c.lat]);
     expect(t.arriveMinute).toBe(10 + t.legs[0]!.edge.travelMinutes);
   });
 
@@ -119,26 +120,26 @@ describe("routeTimeline", () => {
 describe("positionAt", () => {
   const s = snapshot();
   const t = routeTimeline(s, shipment(s, "SHP-1"));
-  const ludhiana: LngLat = [75.857, 30.901];
-  const ambala: LngLat = [76.776, 30.378];
-  const okhla: LngLat = [77.271, 28.535];
+  const a: LngLat = [75.857, 30.901];
+  const b: LngLat = [76.776, 30.378];
+  const c: LngLat = [77.271, 28.535];
 
   it("is at the origin before departure and at the destination after arrival", () => {
-    expect(positionAt(t, 0).lngLat).toEqual(ludhiana);
-    expect(positionAt(t, 500).lngLat).toEqual(okhla);
-    expect(positionAt(t, 900).lngLat).toEqual(okhla);
+    expect(positionAt(t, 0).lngLat).toEqual(a);
+    expect(positionAt(t, 500).lngLat).toEqual(c);
+    expect(positionAt(t, 900).lngLat).toEqual(c);
   });
 
-  it("reaches Ambala exactly when the second leg ends", () => {
-    // 117 + 30 minutes: the end of Rajpura to Ambala.
-    expect(metresBetween(positionAt(t, 147).lngLat, ambala)).toBeLessThan(1);
+  it("reaches B exactly when the second leg ends", () => {
+    // 117 + 30 minutes: the end of the second road.
+    expect(metresBetween(positionAt(t, 147).lngLat, b)).toBeLessThan(1);
     expect(positionAt(t, 146.5).leg?.edge.id).toBe("E-RJP-B");
   });
 
   it("moves forward monotonically along the route", () => {
     let last = 0;
     for (let m = 0; m <= 500; m += 5) {
-      const travelled = metresBetween(ludhiana, positionAt(t, m).lngLat);
+      const travelled = metresBetween(a, positionAt(t, m).lngLat);
       if (m <= 147) expect(travelled).toBeGreaterThanOrEqual(last - 1);
       last = travelled;
     }

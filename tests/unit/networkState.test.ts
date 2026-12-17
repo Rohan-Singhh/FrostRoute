@@ -8,12 +8,10 @@ import {
   validateNetwork,
 } from "../../packages/engine/src/index";
 import { loadFixture, FIXTURE_IDS } from "../../apps/api/src/fixtures";
+import { synthetic } from "../fixtures/synthetic";
 
-function fixture(): NetworkSnapshot {
-  const f = loadFixture("winter-corridor");
-  if (!f) throw new Error("fixture missing");
-  return structuredClone(f.snapshot);
-}
+// Validation rules run on the small synthetic network.
+const fixture = (): NetworkSnapshot => synthetic();
 
 const rules = (s: NetworkSnapshot) => validateNetwork(s).map((v) => v.rule);
 

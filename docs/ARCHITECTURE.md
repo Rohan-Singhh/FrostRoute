@@ -30,10 +30,12 @@ DynamoDB (on demand)        PK/SK keys, TTL on expiresAt, IAM scoped to the one 
   - `simulate.ts` — `advanceTo(snapshot, minute)`: applies departures and arrivals due by that minute.
   - `clock.ts` — the simulation minute a clock shows at a given real time.
   - `disruption.ts` — which roads a fog zone covers, and each order's original and revised arrival.
-- `data/scenarios/fog.json` — the fog zones a run can use.
-- `data/network.json` — the synthetic winter-corridor fixture. `data/roads.json` — its road network (see [assumptions](assumptions.md)).
+- `data/network.json` — the winter-corridor fixture: a fictional distributor on the Delhi–Lucknow corridor. `data/roads.json` — its OSM-based road network, and `data/scenarios/fog.json` — the fog belts a run can use. Both are generated from `data/osm/capture.json` (see [assumptions](assumptions.md)).
+- `scripts/capture-roads.ts` — captures road geometry and distance from OSRM once (`--fetch`) and derives the road files from the stored capture. `scripts/lib/roads.ts` holds the corridor definition, the checks and the derivation, so a test can confirm the committed files match the capture.
+- `apps/web/src/story.ts` and `panels/StoryPanel.tsx` — the situation line, guided steps and plain-language order list. Every time in them comes from the engine.
+- `tests/fixtures/synthetic/` — a small hand-made network with round travel times for engine tests.
 - `infra/template.yaml` — SAM stack: HTTP API, Lambda, table, log group (7-day retention) and an optional monthly cost budget.
-- `scripts/` — `deploy`, `seed` and `smoke`. They call the AWS CLI, so they use the same `aws login` session and store nothing.
+- `scripts/` — `deploy`, `seed`, `smoke` and `capture-roads`. They call the AWS CLI, so they use the same `aws login` session and store nothing.
 
 ## Health contract
 

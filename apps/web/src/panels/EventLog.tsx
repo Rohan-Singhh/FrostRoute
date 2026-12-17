@@ -26,15 +26,23 @@ export function EventLog({
   live: NetworkSnapshot;
   pending: MovementEvent[];
 }) {
-  const name = new Map(live.locations.map((l) => [l.id, l.name.split(",")[0]]));
-  const qty = new Map(live.shipments.map((x) => [x.id, x.quantity]));
+  const name = new Map(live.locations.map((l) => [l.id, l.name]));
+  const truck = new Map(live.vehicles.map((v) => [v.id, v.name]));
+  const shipment = new Map(live.shipments.map((x) => [x.id, x]));
   const movement = (e: {
     kind: string;
     shipmentId?: string;
     vehicleId?: string;
     locationId?: string;
-  }) =>
-    `${e.vehicleId} ${e.kind === "departed" ? "left" : "reached"} ${name.get(e.locationId ?? "") ?? e.locationId} with ${e.shipmentId} (${qty.get(e.shipmentId ?? "") ?? "?"} units)`;
+  }) => {
+    const x = shipment.get(e.shipmentId ?? "");
+    const load = x ? `${x.quantity} units` : (e.shipmentId ?? "its load");
+    const where = name.get(e.locationId ?? "") ?? e.locationId;
+    const who = truck.get(e.vehicleId ?? "") ?? e.vehicleId;
+    return e.kind === "departed"
+      ? `${who} left ${where} with ${load}${x ? ` for ${name.get(x.destinationId) ?? x.destinationId}` : ""}`
+      : `${who} reached ${where} with ${load}`;
+  };
 
   const at = (m: number) => clockAt(m, run.clockStartLabel);
   const fog = (id?: string) => {

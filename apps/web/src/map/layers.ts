@@ -12,10 +12,18 @@ import {
 type Line = GeoJSON.Feature<GeoJSON.LineString, Record<string, string>>;
 
 export const ROAD_COLOURS = {
+  expressway: "#1e293b",
   highway: "#475569",
   state: "#94a3b8",
   city: "#64748b",
 } as const;
+
+/** "Roads: OpenStreetMap data routed by OSRM, captured 2026-12-17" */
+export function roadSourceLabel(s: NetworkSnapshot): string {
+  const r = s.roads;
+  if (!r.capturedOn) return `${r.source.split(".")[0]}.`;
+  return `Roads: © OpenStreetMap contributors, routed by OSRM on ${r.capturedOn}. Times are estimates.`;
+}
 
 export function roadFeatures(s: NetworkSnapshot): GeoJSON.FeatureCollection {
   return {

@@ -1,0 +1,235 @@
+{
+  "source": "Hand-drawn test network: lengths are the drawn line times 1.15; travel times are fixed numbers.",
+  "junctions": [
+    {
+      "id": "J-RJP",
+      "name": "Junction RJP",
+      "lat": 30.484,
+      "lng": 76.594,
+      "truckStop": true
+    },
+    {
+      "id": "J-ZRK",
+      "name": "Junction ZRK",
+      "lat": 30.643,
+      "lng": 76.818,
+      "truckStop": false
+    },
+    {
+      "id": "J-KNL",
+      "name": "Junction KNL",
+      "lat": 29.686,
+      "lng": 76.99,
+      "truckStop": true
+    },
+    {
+      "id": "J-YNR",
+      "name": "Junction YNR",
+      "lat": 30.129,
+      "lng": 77.288,
+      "truckStop": true
+    },
+    {
+      "id": "J-SML",
+      "name": "Junction SML",
+      "lat": 29.449,
+      "lng": 77.312,
+      "truckStop": false
+    }
+  ],
+  "edges": [
+    {
+      "id": "E-A-RJP",
+      "name": "Road A-RJP",
+      "kind": "highway",
+      "from": "WH-A",
+      "to": "J-RJP",
+      "lengthMetres": 97100,
+      "travelMinutes": 117,
+      "coordinates": [
+        [75.857, 30.901],
+        [76.222, 30.705],
+        [76.39, 30.62],
+        [76.594, 30.484]
+      ]
+    },
+    {
+      "id": "E-RJP-B",
+      "name": "Road RJP-B",
+      "kind": "highway",
+      "from": "J-RJP",
+      "to": "WH-B",
+      "lengthMetres": 24300,
+      "travelMinutes": 30,
+      "coordinates": [
+        [76.594, 30.484],
+        [76.7, 30.43],
+        [76.776, 30.378]
+      ]
+    },
+    {
+      "id": "E-B-KNL",
+      "name": "Road B-KNL",
+      "kind": "highway",
+      "from": "WH-B",
+      "to": "J-KNL",
+      "lengthMetres": 92400,
+      "travelMinutes": 111,
+      "coordinates": [
+        [76.776, 30.378],
+        [76.87, 30.167],
+        [76.88, 29.98],
+        [76.94, 29.8],
+        [76.99, 29.686]
+      ]
+    },
+    {
+      "id": "E-KNL-H",
+      "name": "Road KNL-H",
+      "kind": "highway",
+      "from": "J-KNL",
+      "to": "HUB-H",
+      "lengthMetres": 38000,
+      "travelMinutes": 46,
+      "coordinates": [
+        [76.99, 29.686],
+        [76.97, 29.54],
+        [76.963, 29.39]
+      ]
+    },
+    {
+      "id": "E-H-D",
+      "name": "Road H-D",
+      "kind": "highway",
+      "from": "HUB-H",
+      "to": "WH-D",
+      "lengthMetres": 68100,
+      "travelMinutes": 82,
+      "coordinates": [
+        [76.963, 29.39],
+        [77.01, 29.24],
+        [77.03, 29.13],
+        [77.08, 29.03],
+        [77.117, 28.877]
+      ]
+    },
+    {
+      "id": "E-D-C",
+      "name": "Road D-C",
+      "kind": "city",
+      "from": "WH-D",
+      "to": "CUST-C",
+      "lengthMetres": 47400,
+      "travelMinutes": 114,
+      "coordinates": [
+        [77.117, 28.877],
+        [77.14, 28.8],
+        [77.22, 28.68],
+        [77.25, 28.6],
+        [77.271, 28.535]
+      ]
+    },
+    {
+      "id": "E-RJP-ZRK",
+      "name": "Road RJP-ZRK",
+      "kind": "state",
+      "from": "J-RJP",
+      "to": "J-ZRK",
+      "lengthMetres": 32300,
+      "travelMinutes": 49,
+      "coordinates": [
+        [76.594, 30.484],
+        [76.72, 30.55],
+        [76.818, 30.643]
+      ]
+    },
+    {
+      "id": "E-B-ZRK",
+      "name": "Road B-ZRK",
+      "kind": "highway",
+      "from": "WH-B",
+      "to": "J-ZRK",
+      "lengthMetres": 35400,
+      "travelMinutes": 43,
+      "coordinates": [
+        [76.776, 30.378],
+        [76.843, 30.587],
+        [76.818, 30.643]
+      ]
+    },
+    {
+      "id": "E-ZRK-E",
+      "name": "Road ZRK-E",
+      "kind": "city",
+      "from": "J-ZRK",
+      "to": "CUST-E",
+      "lengthMetres": 12300,
+      "travelMinutes": 30,
+      "coordinates": [
+        [76.818, 30.643],
+        [76.8, 30.69],
+        [76.779, 30.733]
+      ]
+    },
+    {
+      "id": "E-B-YNR",
+      "name": "Road B-YNR",
+      "kind": "state",
+      "from": "WH-B",
+      "to": "J-YNR",
+      "lengthMetres": 65100,
+      "travelMinutes": 98,
+      "coordinates": [
+        [76.776, 30.378],
+        [77.05, 30.27],
+        [77.288, 30.129]
+      ]
+    },
+    {
+      "id": "E-YNR-SML",
+      "name": "Road YNR-SML",
+      "kind": "state",
+      "from": "J-YNR",
+      "to": "J-SML",
+      "lengthMetres": 106800,
+      "travelMinutes": 161,
+      "coordinates": [
+        [77.288, 30.129],
+        [77.55, 29.96],
+        [77.41, 29.71],
+        [77.312, 29.449]
+      ]
+    },
+    {
+      "id": "E-SML-C",
+      "name": "Road SML-C",
+      "kind": "state",
+      "from": "J-SML",
+      "to": "CUST-C",
+      "lengthMetres": 119500,
+      "travelMinutes": 180,
+      "coordinates": [
+        [77.312, 29.449],
+        [77.26, 29.1],
+        [77.22, 28.94],
+        [77.29, 28.75],
+        [77.3, 28.62],
+        [77.271, 28.535]
+      ]
+    },
+    {
+      "id": "E-H-SML",
+      "name": "Road H-SML",
+      "kind": "state",
+      "from": "HUB-H",
+      "to": "J-SML",
+      "lengthMetres": 39800,
+      "travelMinutes": 60,
+      "coordinates": [
+        [76.963, 29.39],
+        [77.12, 29.4],
+        [77.312, 29.449]
+      ]
+    }
+  ]
+}

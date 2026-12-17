@@ -18,11 +18,13 @@ import {
 } from "../../packages/engine/src/index";
 import { createApi, type Logger } from "../../apps/api/src/app";
 import { loadFixture } from "../../apps/api/src/fixtures";
+import { synthetic } from "../fixtures/synthetic";
 import { MemoryRunRepo } from "../../apps/api/src/storage/runRepo";
 import { itemsToRun, runToItems } from "../../apps/api/src/storage/runItems";
 
-const fixture = (): NetworkSnapshot =>
-  structuredClone(loadFixture("winter-corridor")!.snapshot);
+// Engine behaviour runs on the small synthetic network, whose travel times are
+// round numbers; the API tests at the end use the demo corridor.
+const fixture = (): NetworkSnapshot => synthetic();
 
 let n = 0;
 /** A disruption as the API would store it; edges default to the zone's. */
@@ -40,7 +42,11 @@ function fog(
     requestDigest: "0".repeat(64),
     ...d,
     edgeIds:
-      d.edgeIds ?? edgesInZone(s, s.fogZones.find((z) => z.id === zoneId)!),
+      d.edgeIds ??
+      edgesInZone(
+        s,
+        s.fogZones.find((z) => z.id === zoneId)!,
+      ),
   };
 }
 
@@ -61,8 +67,11 @@ describe("fog zones", () => {
   it("cover every road mostly inside them, and only those", () => {
     const s = fixture();
     const zone = (id: string) =>
-      edgesInZone(s, s.fogZones.find((z) => z.id === id)!);
-    // NH44 and the Panipat–Shamli road share the Karnal belt.
+      edgesInZone(
+        s,
+        s.fogZones.find((z) => z.id === id)!,
+      );
+    // The main road and the H–SML road share the KNL zone.
     expect(zone("FOG-KNL")).toEqual(["E-B-KNL", "E-KNL-H", "E-H-SML"]);
     expect(zone("FOG-YMN")).toEqual(["E-YNR-SML", "E-SML-C", "E-H-SML"]);
     expect(zone("FOG-AMB")).toEqual(["E-RJP-B", "E-RJP-ZRK", "E-B-ZRK"]);
@@ -83,7 +92,7 @@ describe("fog zones", () => {
 
 describe("fog slowdowns", () => {
   it("fog behind a truck has no effect", () => {
-    // TRK-1 leaves the Ambala belt at 147 and TRK-3 at 193; this fog starts at 200.
+    // TRK-1 leaves the AMB zone at 147 and TRK-3 at 193; this fog starts at 200.
     const s = withFog((s) =>
       fog(s, { zoneId: "FOG-AMB", startMinute: 200, endMinute: 400 }),
     );
@@ -95,8 +104,8 @@ describe("fog slowdowns", () => {
 
   it("fog ahead changes the ETA and threatens the deadline", () => {
     const s = withFog((s) => fog(s, { startMinute: 180, endMinute: 420 }));
-    // Ambala–Karnal: 33 of 111 min driven by 180, the other 78 at 40% take 195 → 375.
-    // Karnal–Panipat: 45 min at 40% covers 18 of 46; the last 28 at full speed → 448.
+    // E-B-KNL: 33 of 111 min driven by 180, the other 78 at 40% take 195 → 375.
+    // E-KNL-H: 45 min at 40% covers 18 of 46; the last 28 at full speed → 448.
     // Then 82 + 114 at full speed → 644.
     expect(arrival(s, "SHP-1")).toBe(644);
     expect(impact(s, "ORD-1")).toMatchObject({
@@ -125,7 +134,7 @@ describe("fog slowdowns", () => {
   it("an expired disruption stops affecting later roads", () => {
     const ended = withFog((s) => fog(s, { startMinute: 100, endMinute: 140 }));
     expect(arrival(ended, "SHP-1")).toBe(500); // over before TRK-1 reaches the belt
-    // 20 min at 40% loses 12 min on Ambala–Karnal; Karnal–Panipat is clear.
+    // 20 min at 40% loses 12 min on E-B-KNL; E-KNL-H is clear.
     const brief = withFog((s) => fog(s, { startMinute: 180, endMinute: 200 }));
     const t = routeTimeline(brief, shipment(brief, "SHP-1"));
     expect(t.arriveMinute).toBe(512);
@@ -194,7 +203,7 @@ describe("fog closures", () => {
   });
 
   it("waits at the last permitted point rather than at a road entry", () => {
-    // Customer E's road closes 160–260. TRK-3 would reach Zirakpur, which is
+    // Customer E's road closes 160–260. TRK-3 would reach J-ZRK, which is
     // not a truck stop, at 193; known at 100, so it waits at Warehouse B.
     const s = withFog((s) =>
       fog(s, {
@@ -214,7 +223,7 @@ describe("fog closures", () => {
   });
 
   it("flags an entry hold when no permitted point is left", () => {
-    // Announced at 180, after TRK-3 left Warehouse B: it can only stop at Zirakpur.
+    // Announced at 180, after TRK-3 left Warehouse B: it can only stop at J-ZRK.
     const s = withFog((s) =>
       fog(s, {
         edgeIds: ["E-ZRK-E"],
@@ -289,7 +298,10 @@ describe("settling under fog", () => {
   });
 });
 
-// ---- API ----
+// ---- API, on the demo corridor ----
+
+const corridor = (): NetworkSnapshot =>
+  structuredClone(loadFixture("winter-corridor")!.snapshot);
 
 const silent: Logger = { info: () => {}, error: () => {} };
 const EVENT_ID = "6f9c1b2e-1111-4a2b-9c3d-000000000001";
@@ -324,9 +336,9 @@ async function setup() {
     send("/events", {
       eventId: EVENT_ID,
       kind: "fog",
-      zoneId: "FOG-KNL",
-      startMinute: 180,
-      endMinute: 420,
+      zoneId: "FOG-YEW",
+      startMinute: 60,
+      endMinute: 300,
       effect: { type: "slowdown", speedPercent: 40 },
       ...body,
     });
@@ -356,7 +368,7 @@ async function playTo(t: Awaited<ReturnType<typeof setup>>, minute: number) {
 describe("POST /runs/{id}/events", () => {
   it("adds fog, resolves its roads and records it", async () => {
     const t = await setup();
-    await playTo(t, 180);
+    await playTo(t, 60);
     const v1 = t.view().stateVersion;
     const r = await t.injectFog();
     expect(r.statusCode).toBe(200);
@@ -365,19 +377,22 @@ describe("POST /runs/{id}/events", () => {
     expect(v.snapshot.disruptions).toEqual([
       expect.objectContaining({
         id: EVENT_ID,
-        zoneId: "FOG-KNL",
-        edgeIds: ["E-B-KNL", "E-KNL-H", "E-H-SML"],
-        injectedMinute: 180,
-        startMinute: 180,
-        endMinute: 420,
+        zoneId: "FOG-YEW",
+        edgeIds: ["E-JWR-MTR", "E-MTR-B"],
+        injectedMinute: 60,
+        startMinute: 60,
+        endMinute: 300,
       }),
     ]);
     expect(v.events.at(-1)).toMatchObject({
       kind: "fog",
-      minute: 180,
+      minute: 60,
       disruptionId: EVENT_ID,
     });
-    expect(impact(v.snapshot, "ORD-1").revisedEta).toBe(644);
+    // TRK-1 is still short of the Yamuna Expressway belt, so the fog makes it late.
+    const ord1 = impact(v.snapshot, "ORD-1");
+    expect(ord1.revisedEta).toBeGreaterThan(ord1.originalEta);
+    expect(ord1.status).toBe("threatened");
   });
 
   it("fog starting now on a paused clock is in force at once", async () => {
@@ -392,16 +407,16 @@ describe("POST /runs/{id}/events", () => {
 
   it("a duplicate event ID has no extra effect", async () => {
     const t = await setup();
-    await playTo(t, 180);
+    await playTo(t, 60);
     await t.injectFog();
     const after = t.view();
     // A retry carries the version it was first sent with.
     const retry = await t.call("POST", `${t.base}/events`, {
       eventId: EVENT_ID,
       kind: "fog",
-      zoneId: "FOG-KNL",
-      startMinute: 180,
-      endMinute: 420,
+      zoneId: "FOG-YEW",
+      startMinute: 60,
+      endMinute: 300,
       effect: { type: "slowdown", speedPercent: 40 },
       expectedVersion: after.stateVersion - 1,
     });
@@ -415,7 +430,7 @@ describe("POST /runs/{id}/events", () => {
   it("refuses an event ID reused for different fog", async () => {
     const t = await setup();
     await t.injectFog({ startMinute: 0 });
-    const r = await t.injectFog({ startMinute: 0, zoneId: "FOG-AMB" });
+    const r = await t.injectFog({ startMinute: 0, zoneId: "FOG-ELK" });
     expect(r.statusCode).toBe(409);
     expect(code(r.body)).toBe("conflict");
   });
@@ -425,7 +440,7 @@ describe("POST /runs/{id}/events", () => {
     const r = await t.call("POST", `${t.base}/events`, {
       eventId: EVENT_ID,
       kind: "fog",
-      zoneId: "FOG-KNL",
+      zoneId: "FOG-YEW",
       startMinute: 0,
       endMinute: 60,
       effect: { type: "closure" },
@@ -436,15 +451,20 @@ describe("POST /runs/{id}/events", () => {
 
   it("never starts fog in the past and keeps completed stops", async () => {
     const t = await setup();
-    await playTo(t, 300);
+    await playTo(t, 600);
     const delivered = shipment(t.view().snapshot, "SHP-2");
-    expect(delivered).toMatchObject({ status: "delivered", deliveredMinute: 223 });
-    const r = await t.injectFog({ zoneId: "FOG-AMB", startMinute: 100 });
+    expect(delivered).toMatchObject({
+      status: "delivered",
+      deliveredMinute: arrival(corridor(), "SHP-2"),
+    });
+    const r = await t.injectFog({ startMinute: 100, endMinute: 700 });
     expect(r.statusCode).toBe(200);
     const v = t.view();
-    expect(v.snapshot.disruptions[0]!.startMinute).toBe(300);
+    expect(v.snapshot.disruptions[0]!.startMinute).toBe(600);
     expect(shipment(v.snapshot, "SHP-2")).toEqual(delivered);
     expect(impact(v.snapshot, "ORD-2").status).toBe("on-time");
+    // TRK-1 left the belt hours ago: fog behind it changes nothing.
+    expect(impact(v.snapshot, "ORD-1").delayMinutes).toBe(0);
   });
 
   it("rejects fog that is already over, unknown zones and bad bodies", async () => {
@@ -467,12 +487,12 @@ describe("POST /runs/{id}/events", () => {
     const t = await setup();
     await t.clock("speed", { speed: 60 });
     await t.clock("play");
-    t.wait(4); // minute 240, still running
-    await t.injectFog({ startMinute: 200 });
+    t.wait(10); // minute 600, still running
+    await t.injectFog({ startMinute: 200, endMinute: 700 });
     const v = t.view();
-    expect(v.settledMinute).toBe(240);
+    expect(v.settledMinute).toBe(600);
     expect(v.clock.running).toBe(true);
-    expect(v.snapshot.disruptions[0]!.startMinute).toBe(240);
+    expect(v.snapshot.disruptions[0]!.startMinute).toBe(600);
     expect(
       v.events.filter((e) => e.kind === "arrived").map((e) => e.shipmentId),
     ).toEqual(["SHP-2"]);
@@ -483,7 +503,9 @@ describe("POST /runs/{id}/events", () => {
     await t.injectFog({ startMinute: 0 });
     await t.clock("reset");
     expect(t.view().snapshot.disruptions).toEqual([]);
-    expect(arrival(t.view().snapshot, "SHP-1")).toBe(500);
+    expect(arrival(t.view().snapshot, "SHP-1")).toBe(
+      arrival(corridor(), "SHP-1"),
+    );
   });
 
   it("stores and reloads disruptions", async () => {

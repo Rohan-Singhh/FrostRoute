@@ -5,12 +5,19 @@ import {
   RunViewSchema,
   type RunView,
 } from "../../packages/contracts/src/index";
-import { simMinuteAt } from "../../packages/engine/src/index";
+import { arrivalMinutes, simMinuteAt } from "../../packages/engine/src/index";
 import { createApi, type Logger } from "../../apps/api/src/app";
+import { loadFixture } from "../../apps/api/src/fixtures";
 import { MemoryRunRepo } from "../../apps/api/src/storage/runRepo";
 import { MAX_RUN_EVENTS } from "../../apps/api/src/routes/runs";
 
 const silent: Logger = { info: () => {}, error: () => {} };
+
+// When the demo corridor's shipments depart and arrive with no fog.
+const corridor = loadFixture("winter-corridor")!.snapshot;
+const arrives = arrivalMinutes(corridor);
+const departs = (id: string) =>
+  corridor.shipments.find((x) => x.id === id)!.departMinute;
 
 async function setup() {
   let now = new Date("2026-12-18T00:30:00.000Z");
@@ -113,11 +120,16 @@ describe("POST /runs/{id}/clock", () => {
   it("settles movement at each command, recording scheduled minutes", async () => {
     const t = await setup();
     await t.command({ action: "play" });
-    t.wait(30); // minute 300: SHP-2 departed at 150 and arrived at 223
+    t.wait(60); // minute 600: SHP-2 has gone to Jaipur, SHP-1 is still driving
     await t.command({ action: "pause" });
     const v = t.view();
-    expect(v.settledMinute).toBe(300);
-    expect(movement(v)).toEqual(["departed:SHP-2:150", "arrived:SHP-2:223"]);
+    expect(v.settledMinute).toBe(600);
+    expect(arrives.get("SHP-2")).toBeLessThan(600);
+    expect(arrives.get("SHP-1")).toBeGreaterThan(600);
+    expect(movement(v)).toEqual([
+      `departed:SHP-2:${departs("SHP-2")}`,
+      `arrived:SHP-2:${arrives.get("SHP-2")}`,
+    ]);
     expect(v.inventory[0]).toMatchObject({
       reserved: 0,
       inTransit: 100,
@@ -129,7 +141,7 @@ describe("POST /runs/{id}/clock", () => {
   it("changes delivered stock once across many commands", async () => {
     const t = await setup();
     await t.command({ action: "play" });
-    t.wait(60); // minute 600, both delivered
+    t.wait(60); // minute 600
     await t.command({ action: "pause" });
     await t.command({ action: "play" });
     t.wait(5);
@@ -137,10 +149,11 @@ describe("POST /runs/{id}/clock", () => {
     t.wait(5);
     await t.command({ action: "pause" });
     const v = await t.read();
+    // Minute 950 by now: both delivered, each recorded once.
     expect(movement(v)).toEqual([
-      "departed:SHP-2:150",
-      "arrived:SHP-2:223",
-      "arrived:SHP-1:500",
+      `departed:SHP-2:${departs("SHP-2")}`,
+      `arrived:SHP-2:${arrives.get("SHP-2")}`,
+      `arrived:SHP-1:${arrives.get("SHP-1")}`,
     ]);
     expect(v.inventory[0]).toMatchObject({ delivered: 160, total: 810 });
   });

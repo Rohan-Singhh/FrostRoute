@@ -144,7 +144,7 @@ export const RoadEdgeSchema = z
   .object({
     id,
     name: z.string().min(1),
-    kind: z.enum(["highway", "state", "city"]),
+    kind: z.enum(["expressway", "highway", "state", "city"]),
     from: id,
     to: id,
     lengthMetres: positive,
@@ -158,6 +158,21 @@ export const RoadNetworkSchema = z
   .object({
     /** Where the geometry came from. Shown to users. */
     source: z.string().min(1),
+    /** Day the road data was captured (YYYY-MM-DD), when it was captured. */
+    capturedOn: z
+      .string()
+      .regex(/^\d{4}-\d{2}-\d{2}$/)
+      .optional(),
+    /** Assumed truck speeds behind `travelMinutes`, by road class. */
+    speedsKmh: z
+      .object({
+        expressway: positive,
+        highway: positive,
+        state: positive,
+        city: positive,
+      })
+      .strict()
+      .optional(),
     junctions: z.array(JunctionSchema),
     edges: z.array(RoadEdgeSchema).min(1),
   })

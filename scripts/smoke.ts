@@ -255,7 +255,7 @@ if (createdBody.success) {
   const fog = {
     eventId: randomUUID(),
     kind: "fog",
-    zoneId: "FOG-KNL",
+    zoneId: "FOG-YEW",
     startMinute: 0,
     endMinute: 240,
     effect: { type: "slowdown", speedPercent: 40 },

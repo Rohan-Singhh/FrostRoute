@@ -1,51 +1,51 @@
 {
   "id": "winter-corridor",
-  "title": "Winter corridor: Ludhiana to Delhi",
-  "provenance": "Synthetic demo network. Place names and coordinates are approximate and illustrative; quantities, capacities, deadlines and penalties are invented for the demo.",
+  "title": "Winter fog corridor: Delhi to Lucknow",
+  "provenance": "Fictional distributor on real roads. Places and road distances are OSM-based (see the road data source); stock, trucks, orders, deadlines and penalties are invented for the demo.",
   "clockStartLabel": "05:00 IST",
   "snapshot": {
     "locations": [
       {
         "id": "WH-A",
         "kind": "warehouse",
-        "name": "Warehouse A, Ludhiana",
-        "lat": 30.901,
-        "lng": 75.857
+        "name": "Delhi DC",
+        "lat": 28.52968,
+        "lng": 77.27521
       },
       {
         "id": "WH-B",
         "kind": "warehouse",
-        "name": "Warehouse B, Ambala",
-        "lat": 30.378,
-        "lng": 76.776
+        "name": "Agra warehouse",
+        "lat": 27.20564,
+        "lng": 78.10612
       },
       {
         "id": "WH-D",
         "kind": "warehouse",
-        "name": "Warehouse D, Kundli",
-        "lat": 28.877,
-        "lng": 77.117
+        "name": "Kanpur DC",
+        "lat": 26.44986,
+        "lng": 80.32994
       },
       {
         "id": "HUB-H",
         "kind": "hub",
-        "name": "Transfer hub H, Panipat",
-        "lat": 29.39,
-        "lng": 76.963
+        "name": "Etawah transfer hub",
+        "lat": 26.92853,
+        "lng": 79.12654
       },
       {
         "id": "CUST-C",
         "kind": "customer",
-        "name": "Customer C, Okhla, Delhi",
-        "lat": 28.535,
-        "lng": 77.271
+        "name": "Lucknow city hospital",
+        "lat": 26.84813,
+        "lng": 80.94611
       },
       {
         "id": "CUST-E",
         "kind": "customer",
-        "name": "Customer E, Chandigarh",
-        "lat": 30.733,
-        "lng": 76.779
+        "name": "Jaipur store",
+        "lat": 26.90996,
+        "lng": 75.79
       }
     ],
     "warehouses": [
@@ -143,7 +143,7 @@
         "skuId": "SKU-BLANKET",
         "quantity": 100,
         "earliestMinute": 0,
-        "deadlineMinute": 540,
+        "deadlineMinute": 690,
         "deadlineType": "hard",
         "priority": "priority",
         "divisible": true,
@@ -155,7 +155,7 @@
         "skuId": "SKU-BLANKET",
         "quantity": 60,
         "earliestMinute": 120,
-        "deadlineMinute": 480,
+        "deadlineMinute": 600,
         "deadlineType": "soft",
         "priority": "standard",
         "divisible": false,
@@ -172,7 +172,16 @@
         "destinationId": "CUST-C",
         "vehicleId": "TRK-1",
         "status": "in-transit",
-        "route": ["E-A-RJP", "E-RJP-B", "E-B-KNL", "E-KNL-H", "E-H-D", "E-D-C"],
+        "route": [
+          "E-A-GRN",
+          "E-GRN-JWR",
+          "E-JWR-MTR",
+          "E-MTR-B",
+          "E-B-H",
+          "E-H-KNJ",
+          "E-KNJ-LKO",
+          "E-LKO-C"
+        ],
         "departMinute": 0
       },
       {
@@ -184,8 +193,8 @@
         "destinationId": "CUST-E",
         "vehicleId": "TRK-3",
         "status": "planned",
-        "route": ["E-B-ZRK", "E-ZRK-E"],
-        "departMinute": 150
+        "route": ["E-B-E"],
+        "departMinute": 120
       }
     ]
   }

@@ -17,6 +17,7 @@ import { vehiclePositions } from "../../../../packages/engine/src/index";
 import { minuteNow, type Synced } from "../live";
 import {
   ROAD_COLOURS,
+  roadSourceLabel,
   fogKey,
   fogRoadFeatures,
   fogZoneFeatures,
@@ -71,7 +72,10 @@ export default function RunMap({
         m = new MapLibreMap({
           container: container.current,
           bounds: networkBounds(s),
-          fitBoundsOptions: { padding: 56 },
+          // Less padding on narrow screens, so the corridor fills a phone's map.
+          fitBoundsOptions: {
+            padding: container.current.clientWidth < 640 ? 16 : 56,
+          },
           attributionControl: { compact: true },
           style: {
             version: 8,
@@ -190,13 +194,23 @@ export default function RunMap({
             "line-color": [
               "match",
               ["get", "kind"],
+              "expressway",
+              ROAD_COLOURS.expressway,
               "highway",
               ROAD_COLOURS.highway,
               "state",
               ROAD_COLOURS.state,
               ROAD_COLOURS.city,
             ],
-            "line-width": ["match", ["get", "kind"], "highway", 4, 3],
+            "line-width": [
+              "match",
+              ["get", "kind"],
+              "expressway",
+              4.5,
+              "highway",
+              3.5,
+              2.5,
+            ],
             "line-dasharray": [
               "match",
               ["get", "kind"],
@@ -341,8 +355,12 @@ export default function RunMap({
       )}
       <div className="flex flex-wrap gap-4 px-4 py-2 text-xs text-slate-600">
         <span>
+          <span className="mr-1 inline-block h-1 w-5 bg-slate-800 align-middle" />
+          Expressway
+        </span>
+        <span>
           <span className="mr-1 inline-block h-1 w-5 bg-slate-600 align-middle" />
-          Highway
+          National highway
         </span>
         <span>
           <span className="mr-1 inline-block h-1 w-5 border-t-2 border-dashed border-slate-400 align-middle" />
@@ -368,8 +386,8 @@ export default function RunMap({
           <span className="mr-1 inline-block h-3 w-3 rounded-full bg-amber-500 align-middle" />
           Truck holding or stranded
         </span>
-        <span className="ml-auto">
-          {synced.run.snapshot.roads.source.split(".")[0]}.
+        <span className="ml-auto" data-testid="road-source">
+          {roadSourceLabel(synced.run.snapshot)}
         </span>
       </div>
     </section>

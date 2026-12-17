@@ -1,4 +1,11 @@
-import { Suspense, lazy, useCallback, useEffect, useState } from "react";
+import {
+  Suspense,
+  lazy,
+  useCallback,
+  useEffect,
+  useState,
+  type ReactNode,
+} from "react";
 import {
   apiBase,
   createRun,
@@ -13,6 +20,7 @@ import { forgetRun, loadSavedRun, saveRun, type SavedRun } from "./runStore";
 import { NetworkPanel } from "./panels/NetworkPanel";
 import { EventLog } from "./panels/EventLog";
 import { FogPanel, type FogRequest } from "./panels/FogPanel";
+import { StoryPanel } from "./panels/StoryPanel";
 import { RunControls, type Command } from "./RunControls";
 import { sync, useLiveState, useWholeMinute, type Synced } from "./live";
 
@@ -57,6 +65,18 @@ function HealthChip() {
     >
       {label}
     </span>
+  );
+}
+
+/** A closed-by-default section for detail a first-time visitor can skip. */
+function Fold(props: { title: string; testId: string; children: ReactNode }) {
+  return (
+    <details className="group" data-testid={props.testId}>
+      <summary className="cursor-pointer rounded-2xl bg-white px-5 py-3 text-sm font-semibold shadow-sm select-none">
+        {props.title}
+      </summary>
+      <div className="mt-3 grid min-w-0 gap-5">{props.children}</div>
+    </details>
   );
 }
 
@@ -110,6 +130,14 @@ function RunScreen(props: {
             {props.notice}
           </p>
         )}
+        <StoryPanel
+          run={run}
+          live={live.snapshot}
+          impacts={live.impacts}
+          minute={minute}
+          busy={props.busy}
+          onFog={props.onFog}
+        />
         <Suspense
           fallback={
             <div className="h-[460px] rounded-2xl bg-white p-4 text-sm text-slate-500 shadow-sm">
@@ -119,22 +147,37 @@ function RunScreen(props: {
         >
           <RunMap synced={synced} live={live.snapshot} minute={minute} />
         </Suspense>
-        <FogPanel
-          run={run}
-          live={live.snapshot}
-          impacts={live.impacts}
-          minute={minute}
-          busy={props.busy}
-          onFog={props.onFog}
-        />
         <EventLog run={run} live={live.snapshot} pending={live.pending} />
-        <NetworkPanel
-          run={run}
-          snapshot={live.snapshot}
-          inventory={live.inventory}
-          impacts={live.impacts}
-          minute={minute}
-        />
+        <Fold
+          testId="advanced-fog"
+          title={`Advanced: custom fog${
+            live.snapshot.disruptions.length
+              ? ` (${live.snapshot.disruptions.length} fog event${live.snapshot.disruptions.length === 1 ? "" : "s"})`
+              : ""
+          }`}
+        >
+          <div className="rounded-2xl bg-white p-5 shadow-sm">
+            <FogPanel
+              run={run}
+              live={live.snapshot}
+              minute={minute}
+              busy={props.busy}
+              onFog={props.onFog}
+            />
+          </div>
+        </Fold>
+        <Fold
+          testId="network-details"
+          title="Network details: stock ledger, warehouses, trucks, orders and shipments"
+        >
+          <NetworkPanel
+            run={run}
+            snapshot={live.snapshot}
+            inventory={live.inventory}
+            impacts={live.impacts}
+            minute={minute}
+          />
+        </Fold>
       </div>
     </>
   );
@@ -238,9 +281,13 @@ export default function App() {
         <section className="mt-8 max-w-xl rounded-2xl bg-white p-8 shadow-sm">
           <h2 className="text-xl font-semibold">Start a demo run</h2>
           <p className="mt-2 text-sm text-slate-600">
-            A run is your own copy of a synthetic logistics network: warehouses,
-            trucks, stock and orders on a winter road map. Nobody else can see
-            or change it, and it expires after 24 hours.
+            You dispatch for a fictional distributor moving winter supplies on
+            real roads from Delhi to Lucknow and Jaipur. Start the day, let fog
+            hit the Yamuna Expressway, and see which deliveries it puts at risk.
+          </p>
+          <p className="mt-2 text-sm text-slate-600">
+            A run is your own copy of the network: nobody else can see or change
+            it, and it expires after 24 hours.
           </p>
           {state.kind === "none" && state.notice && (
             <p className="mt-3 text-sm text-amber-700">{state.notice}</p>

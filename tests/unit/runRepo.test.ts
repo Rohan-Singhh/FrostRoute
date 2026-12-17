@@ -256,7 +256,7 @@ describe("DynamoRunRepo runs", () => {
 });
 
 describe("DynamoRunRepo.saveRun", () => {
-  // Play, then pause 30 s later at 10 min/s: minute 300, SHP-2 departed and arrived.
+  // Play, then pause 60 s later at 10 min/s: minute 600, SHP-2 departed and arrived.
   function playedRun() {
     const start = sampleRun();
     const playing = applyCommand(
@@ -267,7 +267,7 @@ describe("DynamoRunRepo.saveRun", () => {
     const paused = applyCommand(
       playing,
       { action: "pause", expectedVersion: 2 },
-      new Date("2026-12-18T00:00:30.000Z"),
+      new Date("2026-12-18T00:01:00.000Z"),
     )!;
     return { playing, paused };
   }
@@ -283,7 +283,7 @@ describe("DynamoRunRepo.saveRun", () => {
       .TransactItems!;
 
     expect(ops[0]!.Put).toMatchObject({
-      Item: { SK: "META", meta: { stateVersion: 3, settledMinute: 300 } },
+      Item: { SK: "META", meta: { stateVersion: 3, settledMinute: 600 } },
       ConditionExpression: "#meta.#version = :expected",
       ExpressionAttributeValues: { ":expected": 2 },
     });

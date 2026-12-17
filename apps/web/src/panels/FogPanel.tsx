@@ -8,10 +8,7 @@ import {
   HORIZON_MINUTE,
   MAX_DISRUPTIONS,
 } from "../../../../packages/contracts/src/index";
-import {
-  disruptionPhase,
-  type OrderImpact,
-} from "../../../../packages/engine/src/index";
+import { disruptionPhase } from "../../../../packages/engine/src/index";
 import { clockAt } from "../format";
 import { describeFog } from "../fog";
 import { Pill } from "./NetworkPanel";
@@ -40,19 +37,18 @@ const EFFECT_LABELS: Record<string, string> = {
 };
 
 /**
- * Injects simulated fog and shows what it does to orders. The event ID is
+ * Injects any simulated fog and lists the run's fog events. The event ID is
  * made once per submission and kept until the server accepts it, so a retry
  * after a network failure cannot add the fog twice.
  */
 export function FogPanel(props: {
   run: RunView;
   live: NetworkSnapshot;
-  impacts: OrderImpact[];
   minute: number;
   busy: boolean;
   onFog: (request: FogRequest) => Promise<boolean>;
 }) {
-  const { run, live, impacts, minute, busy } = props;
+  const { run, live, minute, busy } = props;
   const at = (m: number) => clockAt(m, run.clockStartLabel);
   const [zoneId, setZoneId] = useState(live.fogZones[0]?.id ?? "");
   const [effect, setEffect] = useState("slow-40");
@@ -86,18 +82,13 @@ export function FogPanel(props: {
     if (await props.onFog(request)) setPending(null);
   }
 
-  const affected = impacts.filter((i) => i.status !== "on-time");
   const disruptions = [...live.disruptions].sort(
     (a, b) => a.startMinute - b.startMinute || a.id.localeCompare(b.id),
   );
 
   return (
-    <section
-      className="rounded-2xl bg-white p-5 shadow-sm"
-      aria-label="Fog disruptions"
-    >
+    <section aria-label="Fog disruptions">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h2 className="text-lg font-semibold">Fog</h2>
         <p className="text-xs text-slate-500">
           <span className="mr-1 rounded bg-amber-100 px-1.5 py-0.5 font-medium text-amber-800">
             Simulated
@@ -205,54 +196,6 @@ export function FogPanel(props: {
             );
           })}
         </ul>
-      )}
-
-      {live.disruptions.length > 0 && (
-        <div className="mt-4" data-testid="impacts">
-          <h3 className="text-sm font-semibold">Orders affected</h3>
-          {affected.length === 0 ? (
-            <p className="mt-1 text-sm text-slate-600">
-              No order arrives later than planned.
-            </p>
-          ) : (
-            <ul className="mt-1 space-y-1 text-sm">
-              {affected.map((i) => (
-                <li key={i.orderId} data-testid={`impact-${i.orderId}`}>
-                  <strong>{i.orderId}</strong>{" "}
-                  {i.delivered ? "delivered" : "now due"} {at(i.revisedEta)},
-                  planned {at(i.originalEta)} ({i.delayMinutes} min later).
-                  Deadline {at(i.deadlineMinute)} ({i.deadlineType}):{" "}
-                  {i.status === "threatened" ? (
-                    <Pill tone="red">
-                      threatened · {i.minutesLate} min late
-                    </Pill>
-                  ) : i.status === "late" ? (
-                    <Pill tone="amber">{i.minutesLate} min late</Pill>
-                  ) : (
-                    <Pill tone="emerald">
-                      {i.deadlineMinute - i.revisedEta} min spare
-                    </Pill>
-                  )}
-                  {i.holds.map((h) => (
-                    <span
-                      key={`${h.shipmentId}-${h.startMinute}`}
-                      className="ml-2 text-xs text-slate-600"
-                    >
-                      {h.vehicleId} holds at{" "}
-                      {live.locations.find((l) => l.id === h.nodeId)?.name ??
-                        live.roads.junctions.find((j) => j.id === h.nodeId)
-                          ?.name ??
-                        h.nodeId}{" "}
-                      {at(Math.floor(h.startMinute)).replace(/ .*$/, "")}–
-                      {at(Math.ceil(h.endMinute))}
-                      {h.permitted ? "" : " (not a permitted stop)"}
-                    </span>
-                  ))}
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
       )}
     </section>
   );
