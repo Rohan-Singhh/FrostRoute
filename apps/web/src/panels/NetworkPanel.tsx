@@ -5,8 +5,8 @@ import type {
   RunView,
 } from "../../../../packages/contracts/src/index";
 import {
-  arrivalMinutes,
   vehiclePositions,
+  type OrderImpact,
 } from "../../../../packages/engine/src/index";
 import { clockAt, kg, pct, rupees } from "../format";
 
@@ -53,8 +53,8 @@ function Table(props: {
   );
 }
 
-const Pill = (props: {
-  tone: "slate" | "amber" | "emerald" | "sky";
+export const Pill = (props: {
+  tone: "slate" | "amber" | "emerald" | "sky" | "red";
   children: ReactNode;
 }) => {
   const tones = {
@@ -62,6 +62,7 @@ const Pill = (props: {
     amber: "bg-amber-100 text-amber-800",
     emerald: "bg-emerald-100 text-emerald-800",
     sky: "bg-sky-100 text-sky-800",
+    red: "bg-red-100 text-red-800",
   };
   return (
     <span
@@ -77,11 +78,13 @@ export function NetworkPanel({
   run,
   snapshot: s,
   inventory,
+  impacts,
   minute,
 }: {
   run: RunView;
   snapshot: NetworkSnapshot;
   inventory: InventorySummary[];
+  impacts: OrderImpact[];
   minute: number;
 }) {
   const name = new Map(
@@ -90,7 +93,7 @@ export function NetworkPanel({
   const short = (id: string) => (name.get(id) ?? id).split(",")[0];
   const roads = new Map(s.roads.edges.map((e) => [e.id, e]));
   const positions = vehiclePositions(s, minute);
-  const arrivals = arrivalMinutes(s);
+  const impactOf = new Map(impacts.map((i) => [i.orderId, i]));
   const sku = new Map(s.skus.map((k) => [k.id, k]));
   const at = (minute: number) => clockAt(minute, run.clockStartLabel);
 
@@ -183,14 +186,39 @@ export function NetworkPanel({
               const p = positions.get(v.id);
               const road = p?.edgeId ? roads.get(p.edgeId) : undefined;
               const moving = p?.shipmentId != null;
+              const arriving =
+                p?.arriveMinute != null
+                  ? `, arriving ${at(p.arriveMinute)}`
+                  : "";
+              const where = p?.hold
+                ? `Holding at ${name.get(p.hold.nodeId) ?? p.hold.nodeId} until ${at(Math.ceil(p.hold.endMinute))}${p.hold.permitted ? "" : " (not a permitted stop)"}${arriving}`
+                : p?.stranded && road
+                  ? `Stranded on ${road.name}${arriving}`
+                  : moving && road
+                    ? `${road.name}${arriving}`
+                    : `At ${name.get(p?.atNode ?? v.locationId) ?? v.locationId}`;
+              const status = p?.hold
+                ? "holding"
+                : p?.stranded
+                  ? "stranded"
+                  : moving
+                    ? "en-route"
+                    : "idle";
               return [
                 v.name,
-                <Pill key="s" tone={moving ? "sky" : "slate"}>
-                  {moving ? "en-route" : "idle"}
+                <Pill
+                  key="s"
+                  tone={
+                    status === "en-route"
+                      ? "sky"
+                      : status === "idle"
+                        ? "slate"
+                        : "amber"
+                  }
+                >
+                  {status}
                 </Pill>,
-                moving && road && p?.arriveMinute != null
-                  ? `${road.name}, arriving ${at(p.arriveMinute)}`
-                  : `At ${name.get(p?.atNode ?? v.locationId) ?? v.locationId}`,
+                where,
                 `${kg(load.grams)} / ${kg(v.capacityGrams)} (${pct(load.grams, v.capacityGrams)})`,
                 `${load.litres.toLocaleString("en-IN")} / ${v.capacityLitres.toLocaleString("en-IN")} L`,
               ];
@@ -223,20 +251,38 @@ export function NetworkPanel({
             o.deadlineType,
             `${rupees(o.latePenaltyPaisePerHour)}/h`,
             (() => {
-              const mine = s.shipments.filter((x) => x.orderId === o.id);
-              const last = Math.max(
-                ...mine.map((x) => arrivals.get(x.id) ?? Infinity),
-              );
-              if (!mine.length || !Number.isFinite(last)) return "Not planned";
-              const done = mine.every((x) => x.status === "delivered");
-              const late = last > o.deadlineMinute;
+              const i = impactOf.get(o.id);
+              if (!i) return "Not planned";
+              const late = i.minutesLate > 0;
               return (
-                <span key="d" className="flex items-center gap-1">
-                  {done ? "Delivered" : "ETA"} {at(last)}
-                  <Pill tone={late ? "amber" : "emerald"}>
-                    {late
-                      ? `${last - o.deadlineMinute} min late`
-                      : `${o.deadlineMinute - last} min spare`}
+                <span
+                  key="d"
+                  className="flex items-center gap-1"
+                  data-testid={`delivery-${o.id}`}
+                  data-status={i.status}
+                >
+                  {i.delivered ? "Delivered" : "ETA"} {at(i.revisedEta)}
+                  {i.delayMinutes > 0 && (
+                    <span className="text-xs text-slate-500">
+                      (planned {at(i.originalEta)})
+                    </span>
+                  )}
+                  <Pill
+                    tone={
+                      i.status === "threatened"
+                        ? "red"
+                        : late
+                          ? "amber"
+                          : i.status === "delayed"
+                            ? "amber"
+                            : "emerald"
+                    }
+                  >
+                    {i.status === "threatened"
+                      ? `threatened · ${i.minutesLate} min late`
+                      : late
+                        ? `${i.minutesLate} min late`
+                        : `${o.deadlineMinute - i.revisedEta} min spare`}
                   </Pill>
                 </span>
               );

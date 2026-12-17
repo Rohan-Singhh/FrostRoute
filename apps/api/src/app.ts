@@ -6,6 +6,7 @@ import { getHealth } from "./routes/health";
 import {
   DEFAULT_RUNS_PER_DAY,
   clockCommand,
+  fogEvent,
   createRun,
   getRun,
   type RunDeps,
@@ -88,6 +89,13 @@ export function createApi(deps: {
       methods: {
         POST: (req, [runId], error) =>
           clockCommand(runDeps, req, runId ?? "", error),
+      },
+    },
+    {
+      pattern: /^\/runs\/([^/]+)\/events$/,
+      methods: {
+        POST: (req, [runId], error) =>
+          fogEvent(runDeps, req, runId ?? "", error),
       },
     },
     {

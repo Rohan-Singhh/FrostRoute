@@ -1,6 +1,6 @@
 # FrostRoute
 
-Winter freight recovery, built in TypeScript. Each visitor starts an isolated **demo run**: a private copy of a synthetic logistics network (warehouses, trucks, stock, orders and shipments) stored in DynamoDB and opened with a per-run token. A server-owned simulation clock moves the trucks along their roads on a map, and every change is recorded in the run's event log. Disruptions and recovery planning come next.
+Winter freight recovery, built in TypeScript. Each visitor starts an isolated **demo run**: a private copy of a synthetic logistics network (warehouses, trucks, stock, orders and shipments) stored in DynamoDB and opened with a per-run token. A server-owned simulation clock moves the trucks along their roads on a map, and every change is recorded in the run's event log. Simulated fog slows or closes roads, and the run shows which orders it delays or threatens. Recovery planning comes next.
 
 ## Run locally
 
@@ -73,6 +73,7 @@ Then delete the Amplify app in the console. The table and logs are removed with 
 - `POST /runs` with `{ "fixture": "winter-corridor" }` returns `201` with a `token` and the run. The token is shown once; the browser keeps it in `localStorage`, so a refresh reopens the same run and another browser gets its own.
 - `GET /runs/{id}` needs the token in the `x-run-token` header: missing is `401`, wrong is `403`, unknown or expired is `404`.
 - `POST /runs/{id}/clock` controls the simulation clock with `{ "action": "play" | "pause" | "reset", "expectedVersion": n }` or `{ "action": "speed", "speed": 1 | 5 | 10 | 30 | 60, "expectedVersion": n }`. `expectedVersion` is the `stateVersion` the browser last saw; if the run has changed since, the answer is `409 conflict` and nothing is applied. A command that changes nothing (pausing a paused clock) returns `200` without a write. A run accepts at most 400 events (`429` after that); reset starts the day again.
+- `POST /runs/{id}/events` adds simulated fog: `{ "eventId": uuid, "kind": "fog", "zoneId": "FOG-KNL", "startMinute": n, "endMinute": n, "effect": { "type": "slowdown", "speedPercent": 10-90 } | { "type": "closure" }, "expectedVersion": n }`. The client chooses `eventId`, so a retried request is applied once: the same ID with the same content returns `200` unchanged, with different content `409`. Fog never starts before the current minute. A run holds at most 20 fog events; reset clears them.
 - Runs expire after 24 hours. The API creates at most 200 runs per UTC day (`429 run-limit` after that) to keep a public demo inside its budget.
 - The network is synthetic and labelled so in the page. Fixtures live in `data/` and are chosen from an allowlist; the request never names a file path.
 

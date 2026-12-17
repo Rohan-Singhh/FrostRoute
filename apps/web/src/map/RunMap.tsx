@@ -17,10 +17,15 @@ import { vehiclePositions } from "../../../../packages/engine/src/index";
 import { minuteNow, type Synced } from "../live";
 import {
   ROAD_COLOURS,
+  fogKey,
+  fogRoadFeatures,
+  fogZoneFeatures,
   networkBounds,
   roadFeatures,
   routeFeatures,
 } from "./layers";
+
+const FOG = { slowdown: "#d97706", closure: "#dc2626", upcoming: "#64748b" };
 
 type Status = "loading" | "ready" | "tiles-failed" | "unsupported";
 
@@ -39,10 +44,12 @@ const PLACE_STYLE: Record<string, string> = {
 export default function RunMap({
   synced,
   live,
+  minute,
 }: {
   synced: Synced;
-  /** State at the current whole minute, for route highlights. */
+  /** State at the current whole minute, for route and fog highlights. */
   live: NetworkSnapshot;
+  minute: number;
 }) {
   const container = useRef<HTMLDivElement>(null);
   const map = useRef<MapLibreMap | null>(null);
@@ -114,6 +121,53 @@ export default function RunMap({
 
       m.on("load", () => {
         if (disposed) return;
+        const first = latest.current.run.snapshot;
+        const atNow = minuteNow(latest.current);
+        m.addSource("fog-zones", {
+          type: "geojson",
+          data: fogZoneFeatures(first, atNow),
+        });
+        m.addSource("fog-roads", {
+          type: "geojson",
+          data: fogRoadFeatures(first, atNow),
+        });
+        // Fog sits under the roads: a faint outline where fog can form, a wash where it is.
+        m.addLayer({
+          id: "fog-zones-fill",
+          type: "fill",
+          source: "fog-zones",
+          paint: {
+            "fill-color": [
+              "match",
+              ["get", "state"],
+              "closure",
+              FOG.closure,
+              "slowdown",
+              FOG.slowdown,
+              FOG.upcoming,
+            ],
+            "fill-opacity": [
+              "match",
+              ["get", "state"],
+              "none",
+              0,
+              "upcoming",
+              0.12,
+              0.28,
+            ],
+          },
+        });
+        m.addLayer({
+          id: "fog-zones-outline",
+          type: "line",
+          source: "fog-zones",
+          paint: {
+            "line-color": "#475569",
+            "line-width": 1.5,
+            "line-opacity": 0.7,
+            "line-dasharray": [3, 2],
+          },
+        });
         m.addSource("roads", { type: "geojson", data: roadFeatures(s) });
         m.addSource("routes", {
           type: "geojson",
@@ -150,6 +204,26 @@ export default function RunMap({
               ["literal", [2, 1.5]],
               ["literal", [1, 0]],
             ],
+          },
+        });
+        // Roads in fog: amber while slowed, red while closed, grey before it starts.
+        m.addLayer({
+          id: "fog-roads",
+          type: "line",
+          source: "fog-roads",
+          layout: { "line-cap": "round", "line-join": "round" },
+          paint: {
+            "line-color": [
+              "match",
+              ["get", "state"],
+              "closure",
+              FOG.closure,
+              "slowdown",
+              FOG.slowdown,
+              FOG.upcoming,
+            ],
+            "line-width": 12,
+            "line-opacity": 0.45,
           },
         });
         m.addLayer({
@@ -199,7 +273,17 @@ export default function RunMap({
           for (const [id, p] of vehiclePositions(live.run.snapshot, minute)) {
             trucks.get(id)?.setLngLat(p.lngLat);
             const el = trucks.get(id)?.getElement();
-            if (el) el.dataset.moving = String(p.shipmentId !== null);
+            if (el) {
+              const waiting = p.hold !== null || p.stranded;
+              el.dataset.moving = String(p.shipmentId !== null);
+              el.dataset.state = p.hold
+                ? "holding"
+                : p.stranded
+                  ? "stranded"
+                  : "normal";
+              el.classList.toggle("bg-sky-600", !waiting);
+              el.classList.toggle("bg-amber-500", waiting);
+            }
           }
           frame = requestAnimationFrame(draw);
         };
@@ -224,6 +308,17 @@ export default function RunMap({
     void source?.setData(routeFeatures(live));
     // statusKey stands in for `live`: only departures and arrivals change the routes.
   }, [statusKey, status]);
+
+  // Refresh fog when an event is added or one starts or ends.
+  const fog = fogKey(live, minute);
+  useEffect(() => {
+    const m = map.current;
+    const zones = m?.getSource("fog-zones") as GeoJSONSource | undefined;
+    const roads = m?.getSource("fog-roads") as GeoJSONSource | undefined;
+    void zones?.setData(fogZoneFeatures(live, minute));
+    void roads?.setData(fogRoadFeatures(live, minute));
+    // fog stands in for `live` and `minute`: only fog state changes matter here.
+  }, [fog, status]);
 
   return (
     <section className="overflow-hidden rounded-2xl bg-white shadow-sm">
@@ -260,6 +355,18 @@ export default function RunMap({
         <span>
           <span className="mr-1 inline-block h-1 w-5 bg-purple-500 align-middle" />
           Planned shipment
+        </span>
+        <span>
+          <span className="mr-1 inline-block h-2 w-5 bg-amber-600/50 align-middle" />
+          Fog, slowed
+        </span>
+        <span>
+          <span className="mr-1 inline-block h-2 w-5 bg-red-600/50 align-middle" />
+          Fog, closed
+        </span>
+        <span>
+          <span className="mr-1 inline-block h-3 w-3 rounded-full bg-amber-500 align-middle" />
+          Truck holding or stranded
         </span>
         <span className="ml-auto">
           {synced.run.snapshot.roads.source.split(".")[0]}.

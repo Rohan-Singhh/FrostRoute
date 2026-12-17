@@ -2,6 +2,7 @@ import {
   ApiErrorSchema,
   type ClockCommand,
   CreatedRunSchema,
+  type FogEventRequest,
   HealthSchema,
   RUN_TOKEN_HEADER,
   RunViewSchema,
@@ -117,21 +118,32 @@ export type CommandResult =
   | { kind: "conflict"; detail: string };
 
 /** POST /runs/{id}/clock. */
-export async function sendClock(
+export const sendClock = (
   runId: string,
   token: string,
   command: ClockCommand,
+) => postToRun(runId, token, "clock", command);
+
+/** POST /runs/{id}/events. Resending the same eventId is safe: it is applied once. */
+export const sendFog = (runId: string, token: string, event: FogEventRequest) =>
+  postToRun(runId, token, "events", event);
+
+async function postToRun(
+  runId: string,
+  token: string,
+  path: "clock" | "events",
+  body: unknown,
 ): Promise<CommandResult> {
   try {
     const response = await fetch(
-      `${apiBase}/runs/${encodeURIComponent(runId)}/clock`,
+      `${apiBase}/runs/${encodeURIComponent(runId)}/${path}`,
       {
         method: "POST",
         headers: {
           "content-type": "application/json",
           [RUN_TOKEN_HEADER]: token,
         },
-        body: JSON.stringify(command),
+        body: JSON.stringify(body),
       },
     );
     if (response.status === 409) {

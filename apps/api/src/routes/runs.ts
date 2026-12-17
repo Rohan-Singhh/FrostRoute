@@ -9,15 +9,20 @@ import {
   CreateRunRequestSchema,
   CreatedRunSchema,
   DEFAULT_SIM_SPEED,
+  FogEventRequestSchema,
   HORIZON_MINUTE,
+  MAX_DISRUPTIONS,
   RUN_TOKEN_HEADER,
   RunViewSchema,
   type ClockCommand,
+  type Disruption,
+  type FogEventRequest,
   type RunEvent,
   type RunView,
 } from "../../../../packages/contracts/src/index";
 import {
   advanceTo,
+  edgesInZone,
   roundMinute,
   simMinuteAt,
   summarizeInventory,
@@ -310,7 +315,12 @@ export function applyCommand(
   now: Date,
 ): StoredRun | null {
   const { meta } = previous;
-  const minute = roundMinute(simMinuteAt(meta.clock, now.getTime()));
+  const running = roundMinute(simMinuteAt(meta.clock, now.getTime()));
+  // A paused clock rests on a whole minute, so "now" means the minute shown.
+  const minute =
+    command.action === "pause"
+      ? Math.min(HORIZON_MINUTE, Math.ceil(running))
+      : running;
   const at = now.toISOString();
   let seq = meta.eventSeq;
   const record = (e: Omit<RunEvent, "seq" | "at">): RunEvent => ({
@@ -351,17 +361,7 @@ export function applyCommand(
   clock.anchorMinute = minute;
   clock.anchorAt = at;
 
-  // Settle movement up to now, so stored state matches what every client saw.
-  const advanced = advanceTo(previous.snapshot, minute);
-  const events = advanced.events.map((e) =>
-    record({
-      kind: e.kind,
-      minute: e.minute,
-      shipmentId: e.shipmentId,
-      vehicleId: e.vehicleId,
-      locationId: e.locationId,
-    }),
-  );
+  const { snapshot, events } = settle(previous, minute, record);
   events.push(
     record({
       kind: command.action,
@@ -377,7 +377,189 @@ export function applyCommand(
       settledMinute: minute,
       eventSeq: seq,
     },
-    snapshot: advanced.snapshot,
+    snapshot,
+    events: [...previous.events, ...events],
+  };
+}
+
+type Recorder = (e: Omit<RunEvent, "seq" | "at">) => RunEvent;
+
+/** Settles movement up to a minute, so stored state matches what every client saw. */
+function settle(previous: StoredRun, minute: number, record: Recorder) {
+  const advanced = advanceTo(previous.snapshot, minute);
+  const events = advanced.events.map((e) =>
+    record({
+      kind: e.kind,
+      minute: e.minute,
+      shipmentId: e.shipmentId,
+      vehicleId: e.vehicleId,
+      locationId: e.locationId,
+    }),
+  );
+  return { snapshot: advanced.snapshot, events };
+}
+
+/** Identifies a fog request by its content, so a retry is told apart from a reused ID. */
+export function fogDigest(r: FogEventRequest): string {
+  const canonical = JSON.stringify([
+    r.eventId,
+    r.kind,
+    r.zoneId,
+    r.startMinute,
+    r.endMinute,
+    r.effect.type,
+    r.effect.type === "slowdown" ? r.effect.speedPercent : null,
+  ]);
+  return createHash("sha256").update(canonical, "utf8").digest("hex");
+}
+
+/**
+ * POST /runs/{id}/events — adds a simulated fog event. Settles movement to
+ * now, resolves the zone to roads and stores the event, all in one
+ * version-checked transaction. Retrying the same event ID with the same
+ * content returns the run unchanged, whatever its version.
+ */
+export async function fogEvent(
+  deps: RunDeps,
+  req: ApiRequest,
+  runId: string,
+  error: ErrorFn,
+): Promise<RouteResult> {
+  const parsed = parseJson(req, error);
+  if (!isJson(parsed)) return parsed as RouteResult;
+  const request = FogEventRequestSchema.safeParse(parsed.json);
+  if (!request.success) {
+    return error(
+      400,
+      "bad-request",
+      'Send {"eventId": uuid, "kind": "fog", "zoneId", "startMinute", "endMinute", "effect": {"type": "slowdown", "speedPercent": 10-90} | {"type": "closure"}, "expectedVersion"}',
+    );
+  }
+  const opened = await openRun(deps, req, runId, error);
+  if ("failed" in opened) return opened.failed;
+  const previous = opened.run;
+  const now = deps.now();
+  const digest = fogDigest(request.data);
+
+  const existing = previous.snapshot.disruptions.find(
+    (d) => d.id === request.data.eventId,
+  );
+  if (existing) {
+    return existing.requestDigest === digest
+      ? { statusCode: 200, body: toRunView(previous, now) }
+      : error(
+          409,
+          "conflict",
+          "This event ID was already used for a different event",
+        );
+  }
+  if (request.data.expectedVersion !== previous.meta.stateVersion) {
+    return error(
+      409,
+      "conflict",
+      `The run is at version ${previous.meta.stateVersion}; reload it and try again`,
+    );
+  }
+  if (
+    previous.meta.eventSeq >= MAX_RUN_EVENTS ||
+    previous.snapshot.disruptions.length >= MAX_DISRUPTIONS
+  ) {
+    return error(
+      429,
+      "run-limit",
+      "This run has reached its event limit. Reset it or start a new run.",
+    );
+  }
+
+  const next = applyFog(previous, request.data, digest, now);
+  if ("problem" in next) return error(400, "bad-request", next.problem);
+  try {
+    await deps.repo.saveRun(previous, next);
+  } catch (err) {
+    if (err instanceof ConflictError) {
+      return error(
+        409,
+        "conflict",
+        "The run changed meanwhile; reload it and try again",
+      );
+    }
+    throw err;
+  }
+  const added = next.snapshot.disruptions.at(-1)!;
+  deps.logger.info({
+    msg: "fog event",
+    requestId: req.requestId,
+    runId,
+    disruptionId: added.id,
+    zoneId: added.zoneId,
+    effect: added.effect.type,
+    startMinute: added.startMinute,
+    endMinute: added.endMinute,
+    roads: added.edgeIds.length,
+    stateVersion: next.meta.stateVersion,
+  });
+  return { statusCode: 200, body: toRunView(next, now) };
+}
+
+/**
+ * The run with a fog event added, or the problem with the request. Fog never
+ * starts before the current minute: what already happened stays as it was.
+ */
+export function applyFog(
+  previous: StoredRun,
+  request: FogEventRequest,
+  digest: string,
+  now: Date,
+): StoredRun | { problem: string } {
+  const { meta } = previous;
+  const minute = roundMinute(simMinuteAt(meta.clock, now.getTime()));
+  if (minute >= HORIZON_MINUTE) {
+    return { problem: "The simulated day is over. Reset the run first." };
+  }
+  const zone = previous.snapshot.fogZones.find((z) => z.id === request.zoneId);
+  if (!zone) {
+    const known = previous.snapshot.fogZones.map((z) => z.id).join(", ");
+    return { problem: `Unknown fog zone. Use one of: ${known}` };
+  }
+  // The client's clock may lag the server's by a request's round trip.
+  const startMinute = Math.max(request.startMinute, Math.ceil(minute));
+  if (request.endMinute <= startMinute) {
+    return {
+      problem: `This fog would be over before it starts: it is already minute ${Math.ceil(minute)}`,
+    };
+  }
+  const edgeIds = edgesInZone(previous.snapshot, zone);
+  if (!edgeIds.length) {
+    return { problem: `Fog zone ${zone.id} covers no roads` };
+  }
+
+  const at = now.toISOString();
+  let seq = meta.eventSeq;
+  const record: Recorder = (e) => ({ seq: ++seq, at, ...e });
+  const { snapshot, events } = settle(previous, minute, record);
+  const disruption: Disruption = {
+    id: request.eventId,
+    kind: "fog",
+    zoneId: zone.id,
+    edgeIds,
+    injectedMinute: minute,
+    startMinute,
+    endMinute: request.endMinute,
+    effect: request.effect,
+    requestDigest: digest,
+  };
+  events.push(record({ kind: "fog", minute, disruptionId: disruption.id }));
+  return {
+    meta: {
+      ...meta,
+      stateVersion: meta.stateVersion + 1,
+      settledMinute: minute,
+      eventSeq: seq,
+    },
+    snapshot: {
+      ...snapshot,
+      disruptions: [...snapshot.disruptions, disruption],
+    },
     events: [...previous.events, ...events],
   };
 }

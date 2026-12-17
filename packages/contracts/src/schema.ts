@@ -134,6 +134,8 @@ export const JunctionSchema = z
     name: z.string().min(1),
     lat: z.number().min(-90).max(90),
     lng: z.number().min(-180).max(180),
+    /** A truck stop where a loaded truck may wait out a closure. */
+    truckStop: z.boolean(),
   })
   .strict();
 
@@ -161,6 +163,65 @@ export const RoadNetworkSchema = z
   })
   .strict();
 
+/** An area where fog can form. Roads mostly inside it are affected together. */
+export const FogZoneSchema = z
+  .object({
+    id,
+    name: z.string().min(1),
+    /** Closed ring of [lng, lat] points: the first point repeats at the end. */
+    polygon: z.array(lngLat).min(4).max(64),
+  })
+  .strict()
+  .refine(
+    (zone) => {
+      const a = zone.polygon[0]!;
+      const b = zone.polygon[zone.polygon.length - 1]!;
+      return a[0] === b[0] && a[1] === b[1];
+    },
+    { message: "a fog zone polygon must be closed" },
+  );
+
+/** Most disruptions one run may hold. */
+export const MAX_DISRUPTIONS = 20;
+
+const FogEffectSchema = z.discriminatedUnion("type", [
+  z
+    .object({
+      type: z.literal("slowdown"),
+      /** Trucks drive at this share of their normal speed. */
+      speedPercent: z.number().int().min(10).max(90),
+    })
+    .strict(),
+  z.object({ type: z.literal("closure") }).strict(),
+]);
+export type FogEffect = z.infer<typeof FogEffectSchema>;
+
+/**
+ * A time-bounded change to some roads. It only affects travel from
+ * startMinute, which is never before the minute it was injected, so
+ * completed travel never changes.
+ */
+export const DisruptionSchema = z
+  .object({
+    /** Chosen by the client, so a retried request is recognised. */
+    id: z.uuid(),
+    kind: z.literal("fog"),
+    zoneId: id,
+    /** Roads the zone covers, resolved by the server when the event is added. */
+    edgeIds: z.array(id).min(1).max(64),
+    /** Simulation minute the event was injected. */
+    injectedMinute: z.number().min(0).max(1440),
+    startMinute: minute,
+    endMinute: minute,
+    effect: FogEffectSchema,
+    /** SHA-256 of the request, to tell a retry from a reused ID. */
+    requestDigest: z.string().regex(/^[0-9a-f]{64}$/),
+  })
+  .strict()
+  .refine((d) => d.endMinute > d.startMinute, {
+    message: "a disruption must end after it starts",
+  });
+
 export const NetworkSnapshotSchema = z
   .object({
     locations: z.array(LocationSchema).min(1),
@@ -171,6 +232,8 @@ export const NetworkSnapshotSchema = z
     orders: z.array(OrderSchema),
     shipments: z.array(ShipmentSchema),
     roads: RoadNetworkSchema,
+    fogZones: z.array(FogZoneSchema),
+    disruptions: z.array(DisruptionSchema).max(MAX_DISRUPTIONS),
   })
   .strict();
 
@@ -196,6 +259,8 @@ export type Shipment = z.infer<typeof ShipmentSchema>;
 export type Junction = z.infer<typeof JunctionSchema>;
 export type RoadEdge = z.infer<typeof RoadEdgeSchema>;
 export type RoadNetwork = z.infer<typeof RoadNetworkSchema>;
+export type FogZone = z.infer<typeof FogZoneSchema>;
+export type Disruption = z.infer<typeof DisruptionSchema>;
 export type NetworkSnapshot = z.infer<typeof NetworkSnapshotSchema>;
 export type Fixture = z.infer<typeof FixtureSchema>;
 
@@ -248,7 +313,15 @@ export type Clock = z.infer<typeof ClockSchema>;
 export const RunEventSchema = z
   .object({
     seq: positive,
-    kind: z.enum(["play", "pause", "speed", "reset", "departed", "arrived"]),
+    kind: z.enum([
+      "play",
+      "pause",
+      "speed",
+      "reset",
+      "departed",
+      "arrived",
+      "fog",
+    ]),
     /** Simulation minute the event happened at. */
     minute: z.number().min(0).max(HORIZON_MINUTE),
     /** Wall-clock time the server recorded it. */
@@ -257,6 +330,7 @@ export const RunEventSchema = z
     shipmentId: id.optional(),
     vehicleId: id.optional(),
     locationId: id.optional(),
+    disruptionId: z.uuid().optional(),
   })
   .strict();
 export type RunEvent = z.infer<typeof RunEventSchema>;
@@ -273,6 +347,26 @@ export const ClockCommandSchema = z.discriminatedUnion("action", [
     .strict(),
 ]);
 export type ClockCommand = z.infer<typeof ClockCommandSchema>;
+
+/**
+ * POST /runs/{id}/events. The server resolves the zone to roads and starts
+ * the fog no earlier than the current simulation minute.
+ */
+export const FogEventRequestSchema = z
+  .object({
+    eventId: z.uuid(),
+    kind: z.literal("fog"),
+    zoneId: id,
+    startMinute: minute.max(HORIZON_MINUTE),
+    endMinute: minute.max(HORIZON_MINUTE),
+    effect: FogEffectSchema,
+    expectedVersion: positive,
+  })
+  .strict()
+  .refine((r) => r.endMinute > r.startMinute, {
+    message: "fog must end after it starts",
+  });
+export type FogEventRequest = z.infer<typeof FogEventRequestSchema>;
 
 export const RunViewSchema = z
   .object({

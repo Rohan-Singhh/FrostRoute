@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { RunView } from "../../../packages/contracts/src/index";
 import {
   advanceTo,
+  orderImpacts,
   simMinuteAt,
   summarizeInventory,
 } from "../../../packages/engine/src/index";
@@ -60,6 +61,7 @@ export function useLiveState(run: RunView, minute: number) {
     return {
       snapshot: advanced.snapshot,
       inventory: summarizeInventory(advanced.snapshot),
+      impacts: orderImpacts(advanced.snapshot),
       pending: advanced.events,
     };
   }, [run, minute]);

@@ -5,15 +5,22 @@ import {
 import { validateNetwork } from "../../../packages/engine/src/index";
 import winterCorridor from "../../../data/network.json";
 import winterRoads from "../../../data/roads.json";
+import fogScenario from "../../../data/scenarios/fog.json";
 
 /**
  * Runs can only be created from these. Users never upload network data.
- * Road geometry lives in its own file so fixtures can share it.
+ * Road geometry and fog zones live in their own files so fixtures can share
+ * them. Every run starts with no disruptions.
  */
 const FIXTURES: Record<string, unknown> = {
   "winter-corridor": {
     ...winterCorridor,
-    snapshot: { ...winterCorridor.snapshot, roads: winterRoads },
+    snapshot: {
+      ...winterCorridor.snapshot,
+      roads: winterRoads,
+      fogZones: fogScenario.zones,
+      disruptions: [],
+    },
   },
 };
 

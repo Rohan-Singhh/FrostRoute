@@ -11,6 +11,7 @@ import {
   RunViewSchema,
 } from "../packages/contracts/src/index.ts";
 import { spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { DEFAULT_STACK, cli, fail, requireStack } from "./lib/aws.ts";
 
 const args = cli("smoke", {
@@ -32,6 +33,59 @@ if (!apiUrl) {
 }
 if (!apiUrl) fail("No API URL found");
 apiUrl = apiUrl.replace(/\/+$/, "");
+
+/** Paths whose changes need `npm run deploy`. Web-only and docs changes do not. */
+const API_PATHS = [
+  "apps/api",
+  "packages",
+  "infra",
+  "data",
+  "package.json",
+  "package-lock.json",
+];
+
+/**
+ * deploy.ts stamps the Lambda with git-<sha>[-dirty]. The deployed code is
+ * current when nothing under API_PATHS changed between that commit and HEAD.
+ * Returns null when there is no git checkout to compare with.
+ */
+function deployedCodeCheck(
+  build: string,
+): { ok: boolean; detail: string } | null {
+  const git = (args: string[]) => spawnSync("git", args, { encoding: "utf8" });
+  const head = git(["rev-parse", "--short", "HEAD"]).stdout?.trim();
+  if (!head) return null;
+  const stamp = /^git-([0-9a-f]{7,40})(-dirty)?$/.exec(build);
+  if (!stamp) {
+    return {
+      ok: false,
+      detail: `deployed ${build}, not a git build (run npm run deploy)`,
+    };
+  }
+  const [, sha, dirty] = stamp;
+  if (dirty) {
+    return {
+      ok: false,
+      detail: `deployed ${build} from uncommitted changes (commit, then npm run deploy)`,
+    };
+  }
+  if (sha === head)
+    return { ok: true, detail: `deployed ${build} = local HEAD` };
+  const diff = git(["diff", "--quiet", sha!, "HEAD", "--", ...API_PATHS]);
+  if (diff.status === 0) {
+    return {
+      ok: true,
+      detail: `deployed ${build}; commits since then do not touch the API (HEAD git-${head})`,
+    };
+  }
+  return {
+    ok: false,
+    detail:
+      diff.status === 1
+        ? `deployed ${build}, but API code changed by HEAD git-${head} (run npm run deploy)`
+        : `deployed ${build} is not in local history (git fetch, or npm run deploy)`,
+  };
+}
 
 let failures = 0;
 function check(name: string, ok: boolean, detail = "") {
@@ -73,21 +127,10 @@ if (parsed.success) {
     );
   }
   check("served from DynamoDB", h.storage === "dynamodb", h.storage);
-  // deploy.ts stamps the Lambda with git-<sha>[-dirty]. A mismatch means the
-  // code was pulled or changed but never deployed.
-  const head = spawnSync("git", ["rev-parse", "--short", "HEAD"], {
-    encoding: "utf8",
-  }).stdout?.trim();
-  if (head) {
-    check(
-      "deployed code is the local commit",
-      h.build === `git-${head}`,
-      `deployed ${h.build}, local HEAD git-${head}` +
-        (h.build === `git-${head}` ? "" : " (run npm run deploy)"),
-    );
-  } else {
-    console.log(`- deployed build ${h.build} (no git checkout to compare)`);
-  }
+  const deployed = deployedCodeCheck(h.build);
+  if (deployed)
+    check("deployed API code is current", deployed.ok, deployed.detail);
+  else console.log(`- deployed build ${h.build} (no git checkout to compare)`);
   check(
     "x-request-id header matches body",
     health.response.headers.get("x-request-id") === h.requestId,
@@ -207,6 +250,54 @@ if (createdBody.success) {
       staleError.data.error.code === "conflict",
     `HTTP ${stale.status}`,
   );
+
+  // Fog: added once under a client-chosen ID; a retry with the same ID changes nothing.
+  const fog = {
+    eventId: randomUUID(),
+    kind: "fog",
+    zoneId: "FOG-KNL",
+    startMinute: 0,
+    endMinute: 240,
+    effect: { type: "slowdown", speedPercent: 40 },
+    expectedVersion: v1 + 2,
+  };
+  const postFog = async (body: Record<string, unknown>) => {
+    const response = await fetch(`${apiUrl}${path}/events`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        [RUN_TOKEN_HEADER]: token,
+      },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(10_000),
+    });
+    return {
+      status: response.status,
+      body: await response.json().catch(() => null),
+    };
+  };
+  const fogged = await postFog(fog);
+  const fogView = RunViewSchema.safeParse(fogged.body);
+  const added = fogView.success ? fogView.data.snapshot.disruptions : [];
+  check(
+    "fog is added and resolved to its roads",
+    fogged.status === 200 &&
+      added.length === 1 &&
+      added[0]!.edgeIds.length > 0 &&
+      fogView.success &&
+      fogView.data.stateVersion === v1 + 3,
+    `HTTP ${fogged.status}, roads ${added[0]?.edgeIds.join(" ") ?? "none"}`,
+  );
+  const retried = await postFog(fog);
+  const retryView = RunViewSchema.safeParse(retried.body);
+  check(
+    "retrying the same fog event changes nothing",
+    retried.status === 200 &&
+      retryView.success &&
+      retryView.data.stateVersion === v1 + 3 &&
+      retryView.data.snapshot.disruptions.length === 1,
+    `HTTP ${retried.status}`,
+  );
 }
 
 const badFixture = await fetch(apiUrl + "/runs", {
@@ -252,6 +343,7 @@ for (const [path, method, header] of [
   ["/runs", "POST", "content-type"],
   [sampleRun, "GET", RUN_TOKEN_HEADER],
   [`${sampleRun}/clock`, "POST", RUN_TOKEN_HEADER],
+  [`${sampleRun}/events`, "POST", RUN_TOKEN_HEADER],
 ] as const) {
   const p = await preflight(path, method, header, browserOrigin);
   check(

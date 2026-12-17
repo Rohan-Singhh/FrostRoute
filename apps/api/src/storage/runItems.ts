@@ -10,11 +10,12 @@ import {
 
 /**
  * One run = one DynamoDB partition, PK=RUN#<id>:
- *   META                      run metadata, token hash, clock, static network (locations, warehouses, SKUs, roads)
+ *   META                      run metadata, token hash, clock, static network (locations, warehouses, SKUs, roads, fog zones)
  *   VEHICLE#<id>              one vehicle
  *   STOCK#<warehouse>#<sku>   units held at one site
  *   ORDER#<id>                one order
  *   SHIPMENT#<id>             one shipment
+ *   DISRUPTION#<uuid>         one fog event and the roads it affects
  *   EVENT#<seq, 6 digits>     one entry of the run's history (clock commands, departures, arrivals)
  * Entities sit under `data` so their fields never collide with key attributes.
  * Every item carries expiresAt (epoch seconds) for DynamoDB TTL.
@@ -65,11 +66,12 @@ export function metaItem({ meta, snapshot }: StoredRun): Item {
       warehouses: snapshot.warehouses,
       skus: snapshot.skus,
       roads: snapshot.roads,
+      fogZones: snapshot.fogZones,
     },
   };
 }
 
-/** Items that change as the simulation runs: vehicles, stock, orders and shipments. */
+/** Items that change as the simulation runs: vehicles, stock, orders, shipments and disruptions. */
 export function entityItems({ meta, snapshot }: StoredRun): Item[] {
   const PK = runPk(meta.runId);
   const base = { PK, expiresAt: meta.expiresAt };
@@ -89,6 +91,11 @@ export function entityItems({ meta, snapshot }: StoredRun): Item[] {
       ...base,
       SK: `SHIPMENT#${x.id}`,
       data: x,
+    })),
+    ...snapshot.disruptions.map((d) => ({
+      ...base,
+      SK: `DISRUPTION#${d.id}`,
+      data: d,
     })),
   ];
 }
@@ -135,6 +142,9 @@ export function itemsToRun(
     orders: pick("ORDER#"),
     shipments: pick("SHIPMENT#"),
     roads: network.roads,
+    // Runs stored before fog zones existed have none.
+    fogZones: network.fogZones ?? [],
+    disruptions: pick("DISRUPTION#"),
   });
   if (!parsed.success) throw new CorruptRunError(runId, parsed.error.message);
   const parsedMeta = RunMetaSchema.safeParse(meta.meta);

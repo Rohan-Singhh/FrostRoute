@@ -5,11 +5,14 @@ import {
   fetchHealth,
   getRun,
   sendClock,
+  sendFog,
+  type CommandResult,
   type HealthResult,
 } from "./api";
 import { forgetRun, loadSavedRun, saveRun, type SavedRun } from "./runStore";
 import { NetworkPanel } from "./panels/NetworkPanel";
 import { EventLog } from "./panels/EventLog";
+import { FogPanel, type FogRequest } from "./panels/FogPanel";
 import { RunControls, type Command } from "./RunControls";
 import { sync, useLiveState, useWholeMinute, type Synced } from "./live";
 
@@ -62,6 +65,7 @@ function RunScreen(props: {
   notice?: string;
   busy: boolean;
   onCommand: (c: Command) => void;
+  onFog: (request: FogRequest) => Promise<boolean>;
   onNewRun: () => void;
 }) {
   const { synced } = props;
@@ -113,13 +117,22 @@ function RunScreen(props: {
             </div>
           }
         >
-          <RunMap synced={synced} live={live.snapshot} />
+          <RunMap synced={synced} live={live.snapshot} minute={minute} />
         </Suspense>
+        <FogPanel
+          run={run}
+          live={live.snapshot}
+          impacts={live.impacts}
+          minute={minute}
+          busy={props.busy}
+          onFog={props.onFog}
+        />
         <EventLog run={run} live={live.snapshot} pending={live.pending} />
         <NetworkPanel
           run={run}
           snapshot={live.snapshot}
           inventory={live.inventory}
+          impacts={live.impacts}
           minute={minute}
         />
       </div>
@@ -168,17 +181,19 @@ export default function App() {
     setState({ kind: "ready", synced: sync(result.created.run), saved });
   }
 
-  async function command(c: Command) {
-    if (state.kind !== "ready") return;
+  /** Sends a change to the run at its current version. True when it was applied. */
+  async function change(
+    send: (saved: SavedRun, expectedVersion: number) => Promise<CommandResult>,
+  ): Promise<boolean> {
+    if (state.kind !== "ready") return false;
     setBusy(true);
-    const result = await sendClock(state.saved.runId, state.saved.token, {
-      ...c,
-      expectedVersion: state.synced.run.stateVersion,
-    });
+    const result = await send(state.saved, state.synced.run.stateVersion);
     setBusy(false);
     if (result.kind === "run") {
       setState({ ...state, synced: sync(result.run), notice: undefined });
-    } else if (result.kind === "conflict") {
+      return true;
+    }
+    if (result.kind === "conflict") {
       // Another tab moved the run on: show its state and let the user retry.
       await open(
         new AbortController().signal,
@@ -190,7 +205,18 @@ export default function App() {
     } else {
       setState({ ...state, notice: result.detail });
     }
+    return false;
   }
+
+  const command = (c: Command) =>
+    change((saved, expectedVersion) =>
+      sendClock(saved.runId, saved.token, { ...c, expectedVersion }),
+    );
+
+  const addFog = (request: FogRequest) =>
+    change((saved, expectedVersion) =>
+      sendFog(saved.runId, saved.token, { ...request, expectedVersion }),
+    );
 
   return (
     <main className="mx-auto min-h-screen max-w-6xl min-w-0 p-4 sm:p-8">
@@ -240,6 +266,7 @@ export default function App() {
           notice={state.notice}
           busy={busy}
           onCommand={(c) => void command(c)}
+          onFog={addFog}
           onNewRun={() => {
             forgetRun();
             void startRun();

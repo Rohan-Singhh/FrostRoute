@@ -29,7 +29,8 @@ export interface Violation {
     | "road-geometry"
     | "route-invalid"
     | "shipment-state"
-    | "vehicle-route-conflict";
+    | "vehicle-route-conflict"
+    | "disruption-invalid";
   message: string;
 }
 
@@ -59,6 +60,8 @@ export function validateNetwork(s: NetworkSnapshot): Violation[] {
       [...s.locations.map((l) => l.id), ...s.roads.junctions.map((j) => j.id)],
     ],
     ["road", s.roads.edges.map((e) => e.id)],
+    ["fog zone", s.fogZones.map((z) => z.id)],
+    ["disruption", s.disruptions.map((d) => d.id)],
   ];
   for (const [what, ids] of idSets) {
     for (const d of duplicates(ids))
@@ -285,6 +288,29 @@ export function validateNetwork(s: NetworkSnapshot): Violation[] {
       add(
         "reservation-shortfall",
         `${site} has ${reserved} ${skuId} reserved for ${planned} planned units`,
+      );
+    }
+  }
+
+  // Disruptions name a known zone and known roads, and start no earlier than injected.
+  const zoneIds = new Set(s.fogZones.map((z) => z.id));
+  const edgeIds = new Set(s.roads.edges.map((e) => e.id));
+  for (const d of s.disruptions) {
+    if (!zoneIds.has(d.zoneId)) {
+      add(
+        "unknown-reference",
+        `Disruption ${d.id}: unknown fog zone ${d.zoneId}`,
+      );
+    }
+    for (const e of d.edgeIds) {
+      if (!edgeIds.has(e)) {
+        add("unknown-reference", `Disruption ${d.id}: unknown road ${e}`);
+      }
+    }
+    if (d.startMinute < d.injectedMinute) {
+      add(
+        "disruption-invalid",
+        `Disruption ${d.id} starts at ${d.startMinute}, before it was injected at ${d.injectedMinute}`,
       );
     }
   }

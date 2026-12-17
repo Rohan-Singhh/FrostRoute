@@ -2,7 +2,7 @@
 
 ```
 Browser (Amplify Hosting)
-   │  GET /health, POST /runs, GET /runs/{id}, POST /runs/{id}/clock
+   │  GET /health, POST /runs, GET /runs/{id}, POST /runs/{id}/clock, POST /runs/{id}/events
    │  CORS: hosted origin + localhost:5173
    ▼
 API Gateway HTTP API        throttled: 10 req/s, burst 20
@@ -18,7 +18,7 @@ DynamoDB (on demand)        PK/SK keys, TTL on expiresAt, IAM scoped to the one 
 
 - `packages/contracts` — Zod schemas shared by the browser, the API, tests and scripts. Every response is validated against them.
 - `apps/api/src/app.ts` — transport-neutral router. Takes `{ method, path, headers, body, requestId }`, returns status, headers and JSON. Logs one line per request with status and duration.
-- `apps/api/src/routes/runs.ts` — create and open demo runs (token issue and check, expiry, the daily run limit) and apply clock commands.
+- `apps/api/src/routes/runs.ts` — create and open demo runs (token issue and check, expiry, the daily run limit), apply clock commands and add fog events.
 - `apps/api/src/fixtures.ts` — the fixture allowlist. Every fixture is schema-checked and passes `validateNetwork` before a run is created from it.
 - `apps/api/src/handler.ts` — Lambda adapter. Builds the DynamoDB client once per container and uses the Lambda request ID, so the ID shown in the browser matches the log lines.
 - `apps/api/src/storage/runRepo.ts` — the storage boundary. `DynamoRunRepo` for AWS, `MemoryRunRepo` for local development and tests. Routes never import the AWS SDK. `runItems.ts` maps a run to and from its DynamoDB items.
@@ -29,6 +29,8 @@ DynamoDB (on demand)        PK/SK keys, TTL on expiresAt, IAM scoped to the one 
   - `movement.ts` — route timelines and truck positions along road polylines.
   - `simulate.ts` — `advanceTo(snapshot, minute)`: applies departures and arrivals due by that minute.
   - `clock.ts` — the simulation minute a clock shows at a given real time.
+  - `disruption.ts` — which roads a fog zone covers, and each order's original and revised arrival.
+- `data/scenarios/fog.json` — the fog zones a run can use.
 - `data/network.json` — the synthetic winter-corridor fixture. `data/roads.json` — its road network (see [assumptions](assumptions.md)).
 - `infra/template.yaml` — SAM stack: HTTP API, Lambda, table, log group (7-day retention) and an optional monthly cost budget.
 - `scripts/` — `deploy`, `seed` and `smoke`. They call the AWS CLI, so they use the same `aws login` session and store nothing.
@@ -52,6 +54,7 @@ One run is one DynamoDB partition, so a run is read with a single strongly consi
 | `RUN#<id>` | `STOCK#<wh>#<sku>`  | Available, reserved and stored units of one SKU at one warehouse      |
 | `RUN#<id>` | `ORDER#<id>`        | One customer order                                                    |
 | `RUN#<id>` | `SHIPMENT#<id>`     | One movement of units on a truck, with its route and departure minute |
+| `RUN#<id>` | `DISRUPTION#<uuid>` | One fog event: zone, roads, time window and effect                    |
 | `RUN#<id>` | `EVENT#<seq>`       | One entry of the run's event log (clock command, departure, arrival)  |
 | `SYSTEM`   | `RUNS#<yyyy-mm-dd>` | Runs created that UTC day                                             |
 
@@ -67,6 +70,15 @@ One run is one DynamoDB partition, so a run is read with a single strongly consi
 - A clock command settles the run first: it advances the stored state to the current minute, records the departures and arrivals that happened, then applies the command and re-anchors the clock. `advanceTo` is driven by shipment status, so a delivery is applied exactly once however often the state is settled.
 - Each command is one `TransactWriteItems`: `META` conditioned on `stateVersion = expectedVersion`, plus only the items that changed and the new events. Two tabs sending commands at once: one wins, the other gets `409` and reloads. A transaction holds at most 100 items, which the fixture stays well under.
 - Reset reloads the fixture as of the deployed code and keeps the event log, so the reset itself is on record.
+- Pause rests the clock on a whole minute, rounding up, so a paused run shows exactly the minute its state is settled at.
+
+## Fog
+
+- A fog event names a zone; the server stores the roads the zone covers (at least a third of each road's length inside it), the window and the effect. Fog starts no earlier than the current minute, so travel that has happened never changes.
+- Travel is recomputed from each shipment's departure under every stored disruption, with the same pure code on the server and in the browser. A road's speed is the lowest factor in force: 1 normally, `speedPercent / 100` in a slowdown, 0 in a closure. Travel progresses piecewise between window edges; arrival is rounded up to a whole minute.
+- Closures: a truck never enters a closed road. At a permitted holding point (warehouse, hub or truck-stop junction) it looks ahead, using only closures already announced, and waits there if it would otherwise queue at a closed road's entry where it may not stop. With no permitted point left, it waits at the entry and the page flags that. A truck already on a road when it closes is stranded until it reopens.
+- Each order gets an original ETA (no disruptions), a revised ETA, minutes late against its deadline and a status: on time, delayed (later but within the deadline), threatened (will miss it) or late (delivered after it).
+- Adding fog is a state change like a clock command: settle to now, add the event, one version-checked transaction. The client picks the event ID and the server stores a SHA-256 of the request, so a retry is applied once and a reused ID with different content is refused.
 
 ## Run tokens
 
@@ -85,5 +97,5 @@ One run is one DynamoDB partition, so a run is read with a single strongly consi
 
 ## Next checkpoints
 
-1. Fog disruptions, costed recovery options, warehouse substitution and passing-truck pickup in the engine.
+1. Costed recovery options (wait, detour), warehouse substitution and passing-truck pickup in the engine.
 2. Transactional approval with conflict handling, and a seeded benchmark against baseline policies.

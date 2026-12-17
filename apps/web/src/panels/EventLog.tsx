@@ -4,11 +4,13 @@ import type {
 } from "../../../../packages/contracts/src/index";
 import type { MovementEvent } from "../../../../packages/engine/src/index";
 import { clockAt } from "../format";
+import { describeFog } from "../fog";
 
 interface Line {
   key: string;
   minute: number;
   text: string;
+  simulated?: boolean;
 }
 
 /**
@@ -34,20 +36,31 @@ export function EventLog({
   }) =>
     `${e.vehicleId} ${e.kind === "departed" ? "left" : "reached"} ${name.get(e.locationId ?? "") ?? e.locationId} with ${e.shipmentId} (${qty.get(e.shipmentId ?? "") ?? "?"} units)`;
 
+  const at = (m: number) => clockAt(m, run.clockStartLabel);
+  const fog = (id?: string) => {
+    const d = live.disruptions.find((x) => x.id === id);
+    return d
+      ? `Fog reported. ${describeFog(d, live, at)}`
+      : "Fog reported (cleared by a later reset)";
+  };
+
   const lines: Line[] = [
     ...run.events.map((e) => ({
       key: `s${e.seq}`,
       minute: e.minute,
+      simulated: e.kind === "fog",
       text:
         e.kind === "departed" || e.kind === "arrived"
           ? movement(e)
-          : e.kind === "speed"
-            ? `Speed set to ${e.speed} min/s`
-            : e.kind === "reset"
-              ? "Run reset to the starting state"
-              : e.kind === "play"
-                ? "Clock started"
-                : "Clock paused",
+          : e.kind === "fog"
+            ? fog(e.disruptionId)
+            : e.kind === "speed"
+              ? `Speed set to ${e.speed} min/s`
+              : e.kind === "reset"
+                ? "Run reset to the starting state"
+                : e.kind === "play"
+                  ? "Clock started"
+                  : "Clock paused",
     })),
     ...pending.map((e, i) => ({
       key: `p${i}`,
@@ -73,7 +86,14 @@ export function EventLog({
               <span className="w-24 shrink-0 text-slate-500 tabular-nums">
                 {clockAt(Math.floor(l.minute), run.clockStartLabel)}
               </span>
-              <span>{l.text}</span>
+              <span>
+                {l.simulated && (
+                  <span className="mr-1 rounded bg-amber-100 px-1.5 py-0.5 text-xs font-medium text-amber-800">
+                    Simulated
+                  </span>
+                )}
+                {l.text}
+              </span>
             </li>
           ))}
         </ol>

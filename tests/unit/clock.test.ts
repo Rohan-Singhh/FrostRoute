@@ -63,6 +63,16 @@ const movement = (v: RunView) =>
     .map((e) => `${e.kind}:${e.shipmentId}:${e.minute}`);
 
 describe("POST /runs/{id}/clock", () => {
+  it("pause rests on a whole minute, rounding up", async () => {
+    const t = await setup();
+    await t.command({ action: "play" });
+    t.wait(6.05); // minute 60.5 at 10 min/s
+    await t.command({ action: "pause" });
+    expect(t.view().clock).toMatchObject({ anchorMinute: 61, running: false });
+    expect(t.view().settledMinute).toBe(61);
+    expect(t.view().events.at(-1)).toMatchObject({ kind: "pause", minute: 61 });
+  });
+
   it("starts paused at minute 0 with the default speed", async () => {
     const t = await setup();
     expect(t.view().clock).toMatchObject({

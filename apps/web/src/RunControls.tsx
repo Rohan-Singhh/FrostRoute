@@ -47,6 +47,7 @@ export function RunControls(props: {
       <label className="flex items-center gap-2 text-sm">
         Speed
         <select
+          aria-label="Speed"
           className="rounded-lg border border-slate-300 px-2 py-1.5"
           value={run.clock.speed}
           disabled={busy}

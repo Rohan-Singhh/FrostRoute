@@ -1,4 +1,5 @@
 import type {
+  Disruption,
   NetworkSnapshot,
   RoadEdge,
   Shipment,
@@ -7,9 +8,24 @@ import type {
 /**
  * Where vehicles are along their routes. Pure and deterministic: the same
  * snapshot and minute always give the same position and arrival time.
+ *
+ * Disruptions change speed over time windows. A road's speed factor is 1
+ * normally, speedPercent/100 under a fog slowdown and 0 under a closure; the
+ * lowest factor applies when windows overlap. A vehicle never enters a closed
+ * road: it waits at the last permitted holding point before it (or at the
+ * road's entry if there is none). A vehicle already on a road when it closes
+ * is stranded there until the closure ends.
  */
 
 export type LngLat = [number, number];
+
+/** A stretch of a leg at one constant speed: progress moves from fromProgress to toProgress. */
+export interface Piece {
+  startMinute: number;
+  endMinute: number;
+  fromProgress: number;
+  toProgress: number;
+}
 
 /** One edge as driven: oriented from the node the vehicle enters it at. */
 export interface Leg {
@@ -18,14 +34,34 @@ export interface Leg {
   toNode: string;
   /** Edge geometry in driving order. */
   coordinates: LngLat[];
+  /** Minute the vehicle enters the road. */
+  startMinute: number;
+  /** Minute it leaves the road. Fractional under slowdowns. */
+  endMinute: number;
+  pieces: Piece[];
+}
+
+/** Time spent waiting at a node because a road ahead is closed. */
+export interface Hold {
+  nodeId: string;
+  lngLat: LngLat;
   startMinute: number;
   endMinute: number;
+  /** Is the node a place a loaded truck may wait (warehouse, hub or truck stop)? */
+  permitted: boolean;
+  disruptionId: string;
 }
 
 export interface Timeline {
   legs: Leg[];
+  holds: Hold[];
   departMinute: number;
+  /** Exact arrival, fractional under slowdowns. */
+  arriveExact: number;
+  /** Arrival rounded up to a whole minute: the minute delivery is recorded. */
   arriveMinute: number;
+  /** Disruptions that slowed, held or stranded this trip. */
+  disruptionIds: string[];
 }
 
 export class RouteError extends Error {
@@ -43,21 +79,128 @@ export function nodePositions(s: NetworkSnapshot): Map<string, LngLat> {
   return out;
 }
 
-/**
- * Orients each edge of a route and lays it out in time. Throws RouteError
- * if the edges do not form a connected path from origin to destination.
- */
-export function routeTimeline(
+/** Warehouses, hubs and truck-stop junctions. Customers' gates and other junctions are not. */
+export function holdingPermitted(s: NetworkSnapshot, nodeId: string): boolean {
+  const location = s.locations.find((l) => l.id === nodeId);
+  if (location) return location.kind !== "customer";
+  return s.roads.junctions.find((j) => j.id === nodeId)?.truckStop ?? false;
+}
+
+interface Window {
+  id: string;
+  startMinute: number;
+  endMinute: number;
+  factor: number;
+  injectedMinute: number;
+}
+
+/** Speed windows that apply to one road. */
+export function edgeWindows(
+  edgeId: string,
+  disruptions: readonly Disruption[],
+): Window[] {
+  return disruptions
+    .filter((d) => d.edgeIds.includes(edgeId))
+    .map((d) => ({
+      id: d.id,
+      startMinute: d.startMinute,
+      endMinute: d.endMinute,
+      factor: d.effect.type === "closure" ? 0 : d.effect.speedPercent / 100,
+      injectedMinute: d.injectedMinute,
+    }));
+}
+
+/** Lowest factor in force at minute t, and the window that set it. */
+function factorAt(windows: Window[], t: number) {
+  let factor = 1;
+  let id: string | null = null;
+  for (const w of windows) {
+    if (w.startMinute <= t && t < w.endMinute && w.factor < factor) {
+      factor = w.factor;
+      id = w.id;
+    }
+  }
+  return { factor, id };
+}
+
+/** The next minute after t at which any window starts or ends. */
+function nextBreak(windows: Window[], t: number): number {
+  let next = Infinity;
+  for (const w of windows) {
+    if (w.startMinute > t) next = Math.min(next, w.startMinute);
+    if (w.endMinute > t) next = Math.min(next, w.endMinute);
+  }
+  return next;
+}
+
+/** A closure in force at minute t, latest-ending first. */
+function closureAt(windows: Window[], t: number): Window | null {
+  let found: Window | null = null;
+  for (const w of windows) {
+    if (w.factor === 0 && w.startMinute <= t && t < w.endMinute) {
+      if (!found || w.endMinute > found.endMinute) found = w;
+    }
+  }
+  return found;
+}
+
+/** Drives one road from minute t. Returns its pieces, exit minute and the windows that slowed it. */
+function drive(edge: RoadEdge, windows: Window[], t: number) {
+  const pieces: Piece[] = [];
+  const touched = new Set<string>();
+  let p = 0;
+  while (p < 1) {
+    const { factor, id } = factorAt(windows, t);
+    if (id) touched.add(id);
+    const next = nextBreak(windows, t);
+    if (factor === 0) {
+      // Stranded: no progress until the window ends (closures always end).
+      pieces.push({
+        startMinute: t,
+        endMinute: next,
+        fromProgress: p,
+        toProgress: p,
+      });
+      t = next;
+      continue;
+    }
+    const need = ((1 - p) * edge.travelMinutes) / factor;
+    if (t + need <= next) {
+      pieces.push({
+        startMinute: t,
+        endMinute: t + need,
+        fromProgress: p,
+        toProgress: 1,
+      });
+      t += need;
+      p = 1;
+    } else {
+      const to = p + ((next - t) * factor) / edge.travelMinutes;
+      pieces.push({
+        startMinute: t,
+        endMinute: next,
+        fromProgress: p,
+        toProgress: to,
+      });
+      p = to;
+      t = next;
+    }
+  }
+  return { pieces, exit: t, touched };
+}
+
+type Oriented = Omit<Leg, "startMinute" | "endMinute" | "pieces"> & {
+  windows: Window[];
+};
+
+function orient(
   s: NetworkSnapshot,
-  shipment: Pick<
-    Shipment,
-    "id" | "route" | "originId" | "destinationId" | "departMinute"
-  >,
-): Timeline {
+  shipment: Pick<Shipment, "id" | "route" | "originId" | "destinationId">,
+  disruptions: readonly Disruption[],
+): Oriented[] {
   const edges = new Map(s.roads.edges.map((e) => [e.id, e]));
-  const legs: Leg[] = [];
+  const out: Oriented[] = [];
   let at = shipment.originId;
-  let minute = shipment.departMinute;
   for (const edgeId of shipment.route) {
     const edge = edges.get(edgeId);
     if (!edge) {
@@ -75,15 +218,13 @@ export function routeTimeline(
     const coordinates = (
       forward ? edge.coordinates : [...edge.coordinates].reverse()
     ) as LngLat[];
-    legs.push({
+    out.push({
       edge,
       fromNode: at,
       toNode,
       coordinates,
-      startMinute: minute,
-      endMinute: minute + edge.travelMinutes,
+      windows: edgeWindows(edge.id, disruptions),
     });
-    minute += edge.travelMinutes;
     at = toNode;
   }
   if (at !== shipment.destinationId) {
@@ -91,10 +232,111 @@ export function routeTimeline(
       `${shipment.id}: route ends at ${at}, not ${shipment.destinationId}`,
     );
   }
+  return out;
+}
+
+/**
+ * At a permitted node, how long to wait so the truck reaches a known closure
+ * ahead just as it reopens, instead of queueing at a road entry where it may
+ * not wait. Looks ahead to the next permitted node only, and only at closures
+ * already announced at minute t.
+ */
+function waitAhead(
+  s: NetworkSnapshot,
+  legs: Oriented[],
+  i: number,
+  t: number,
+): { wait: number; id: string } | null {
+  let tt = t;
+  let wait = 0;
+  let id: string | null = null;
+  for (let j = i; j < legs.length; j++) {
+    const leg = legs[j]!;
+    // Plans with what is known at minute t, not with later announcements.
+    const known = leg.windows.filter((w) => w.injectedMinute <= t);
+    if (j > i) {
+      if (holdingPermitted(s, leg.fromNode)) break;
+      const closed = closureAt(known, tt);
+      if (closed) {
+        wait += closed.endMinute - tt;
+        id ??= closed.id;
+        tt = closed.endMinute;
+        j--; // re-check the same entry: another closure may follow
+        continue;
+      }
+    }
+    tt = drive(leg.edge, known, tt).exit;
+  }
+  return id ? { wait, id } : null;
+}
+
+/**
+ * Lays a route out in time under the snapshot's disruptions (or the ones
+ * given). Throws RouteError if the edges do not form a connected path from
+ * origin to destination.
+ */
+export function routeTimeline(
+  s: NetworkSnapshot,
+  shipment: Pick<
+    Shipment,
+    "id" | "route" | "originId" | "destinationId" | "departMinute"
+  >,
+  disruptions: readonly Disruption[] = s.disruptions,
+): Timeline {
+  const oriented = orient(s, shipment, disruptions);
+  const legs: Leg[] = [];
+  const holds: Hold[] = [];
+  const touched = new Set<string>();
+  let t = shipment.departMinute;
+
+  const hold = (o: Oriented, until: number, id: string) => {
+    const last = holds[holds.length - 1];
+    if (last && last.nodeId === o.fromNode && last.endMinute === t) {
+      last.endMinute = until; // one continuous wait at the same node
+    } else {
+      holds.push({
+        nodeId: o.fromNode,
+        lngLat: o.coordinates[0]!,
+        startMinute: t,
+        endMinute: until,
+        permitted: holdingPermitted(s, o.fromNode),
+        disruptionId: id,
+      });
+    }
+    touched.add(id);
+    t = until;
+  };
+
+  oriented.forEach((o, i) => {
+    if (holdingPermitted(s, o.fromNode)) {
+      const ahead = waitAhead(s, oriented, i, t);
+      if (ahead && ahead.wait > 0) hold(o, t + ahead.wait, ahead.id);
+    }
+    for (let c = closureAt(o.windows, t); c; c = closureAt(o.windows, t)) {
+      hold(o, c.endMinute, c.id);
+    }
+    const driven = drive(o.edge, o.windows, t);
+    for (const id of driven.touched) touched.add(id);
+    legs.push({
+      edge: o.edge,
+      fromNode: o.fromNode,
+      toNode: o.toNode,
+      coordinates: o.coordinates,
+      startMinute: t,
+      endMinute: driven.exit,
+      pieces: driven.pieces,
+    });
+    t = driven.exit;
+  });
+
   return {
     legs,
+    holds,
     departMinute: shipment.departMinute,
-    arriveMinute: minute,
+    arriveExact: t,
+    // Tolerates float noise so an undisrupted 500 stays 500.
+    arriveMinute: Math.ceil(t - 1e-6),
+    disruptionIds: [...touched].sort(),
   };
 }
 
@@ -142,30 +384,62 @@ export function pointAlong(points: LngLat[], fraction: number): LngLat {
 
 export interface Position {
   lngLat: LngLat;
-  /** The leg being driven, or null before departure and after arrival. */
+  /** The leg being driven, or null before departure, while holding and after arrival. */
   leg: Leg | null;
   /** 0..1 along the current leg. */
   progress: number;
+  /** The wait in progress, if any. */
+  hold: Hold | null;
+  /** On a closed road, unable to move. */
+  stranded: boolean;
 }
 
 /** Position on a timeline at a (possibly fractional) simulation minute. */
 export function positionAt(timeline: Timeline, minute: number): Position {
   const first = timeline.legs[0]!;
   const last = timeline.legs[timeline.legs.length - 1]!;
+  const still = { hold: null, stranded: false };
   if (minute <= timeline.departMinute) {
-    return { lngLat: first.coordinates[0]!, leg: null, progress: 0 };
+    return { lngLat: first.coordinates[0]!, leg: null, progress: 0, ...still };
   }
-  if (minute >= timeline.arriveMinute) {
+  if (minute >= timeline.arriveExact) {
     return {
       lngLat: last.coordinates[last.coordinates.length - 1]!,
       leg: null,
       progress: 1,
+      ...still,
     };
   }
-  const leg = timeline.legs.find((l) => minute < l.endMinute) ?? last;
+  const hold = timeline.holds.find(
+    (h) => h.startMinute <= minute && minute < h.endMinute,
+  );
+  if (hold) {
+    return {
+      lngLat: hold.lngLat,
+      leg: null,
+      progress: 0,
+      hold,
+      stranded: false,
+    };
+  }
+  const leg =
+    timeline.legs.find(
+      (l) => l.startMinute <= minute && minute < l.endMinute,
+    ) ?? last;
+  const piece =
+    leg.pieces.find((p) => minute < p.endMinute) ??
+    leg.pieces[leg.pieces.length - 1]!;
+  const span = piece.endMinute - piece.startMinute;
+  const share = span > 0 ? (minute - piece.startMinute) / span : 1;
   const progress =
-    (minute - leg.startMinute) / (leg.endMinute - leg.startMinute);
-  return { lngLat: pointAlong(leg.coordinates, progress), leg, progress };
+    piece.fromProgress + (piece.toProgress - piece.fromProgress) * share;
+  return {
+    lngLat: pointAlong(leg.coordinates, progress),
+    leg,
+    progress,
+    hold: null,
+    stranded: piece.fromProgress === piece.toProgress,
+  };
 }
 
 export interface VehiclePosition {
@@ -178,6 +452,10 @@ export interface VehiclePosition {
   atNode: string;
   /** Arrival minute of the current trip, if moving. */
   arriveMinute: number | null;
+  /** Waiting at a node for a closure to lift. */
+  hold: Hold | null;
+  /** Stopped on a road that closed under it. */
+  stranded: boolean;
 }
 
 /**
@@ -203,22 +481,26 @@ export function vehiclePositions(
         edgeId: null,
         atNode: v.locationId,
         arriveMinute: null,
+        hold: null,
+        stranded: false,
       });
       continue;
     }
     const timeline = routeTimeline(s, trip);
     const p = positionAt(timeline, minute);
     const moving =
-      minute > timeline.departMinute && minute < timeline.arriveMinute;
+      minute > timeline.departMinute && minute < timeline.arriveExact;
     out.set(v.id, {
       lngLat: p.lngLat,
       shipmentId: moving ? trip.id : null,
       edgeId: p.leg?.edge.id ?? null,
       atNode:
-        minute >= timeline.arriveMinute
+        minute >= timeline.arriveExact
           ? trip.destinationId
-          : (p.leg?.fromNode ?? trip.originId),
+          : (p.hold?.nodeId ?? p.leg?.fromNode ?? trip.originId),
       arriveMinute: moving ? timeline.arriveMinute : null,
+      hold: p.hold,
+      stranded: p.stranded,
     });
   }
   return out;

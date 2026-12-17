@@ -1,11 +1,41 @@
 {
   "source": "Hand-drawn approximation of the real corridors for this demo. Shapes follow the towns on each route; lengths are the drawn line times 1.15 for road curvature; times assume a loaded truck in winter at 50 km/h on highways, 40 km/h on state roads and 25 km/h in cities. Not survey data.",
   "junctions": [
-    { "id": "J-RJP", "name": "Rajpura", "lat": 30.484, "lng": 76.594 },
-    { "id": "J-ZRK", "name": "Zirakpur", "lat": 30.643, "lng": 76.818 },
-    { "id": "J-KNL", "name": "Karnal", "lat": 29.686, "lng": 76.99 },
-    { "id": "J-YNR", "name": "Yamunanagar", "lat": 30.129, "lng": 77.288 },
-    { "id": "J-SML", "name": "Shamli", "lat": 29.449, "lng": 77.312 }
+    {
+      "id": "J-RJP",
+      "name": "Rajpura",
+      "lat": 30.484,
+      "lng": 76.594,
+      "truckStop": true
+    },
+    {
+      "id": "J-ZRK",
+      "name": "Zirakpur",
+      "lat": 30.643,
+      "lng": 76.818,
+      "truckStop": false
+    },
+    {
+      "id": "J-KNL",
+      "name": "Karnal",
+      "lat": 29.686,
+      "lng": 76.99,
+      "truckStop": true
+    },
+    {
+      "id": "J-YNR",
+      "name": "Yamunanagar",
+      "lat": 30.129,
+      "lng": 77.288,
+      "truckStop": true
+    },
+    {
+      "id": "J-SML",
+      "name": "Shamli",
+      "lat": 29.449,
+      "lng": 77.312,
+      "truckStop": false
+    }
   ],
   "edges": [
     {
