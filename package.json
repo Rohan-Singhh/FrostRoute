@@ -20,10 +20,12 @@
     "smoke": "node scripts/smoke.ts",
     "roads": "node scripts/capture-roads.ts",
     "benchmark": "node scripts/benchmark.ts",
-    "infra:validate": "sam validate --lint -t infra/template.yaml"
+    "infra:validate": "sam validate --lint -t infra/template.yaml",
+    "e2e": "playwright test --trace off"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.0",
+    "@playwright/test": "^1.63.0",
     "@tailwindcss/vite": "^4.1.0",
     "@types/aws-lambda": "^8.10.0",
     "@types/node": "^24.0.0",
