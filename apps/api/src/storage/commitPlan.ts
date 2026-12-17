@@ -11,6 +11,7 @@ import {
   eventItems,
   metaItem,
   planSk,
+  plansPk,
   receiptItem,
   runPk,
   type Item,
@@ -117,7 +118,7 @@ export function commitPlanOps(tableName: string, c: PlanCommit) {
     {
       Update: {
         TableName: tableName,
-        Key: { PK, SK: planSk(c.planId) },
+        Key: { PK: plansPk(next.meta.runId), SK: planSk(c.planId) },
         UpdateExpression: "SET #approval = :approval",
         ConditionExpression:
           "attribute_exists(PK) AND attribute_not_exists(#approval)",

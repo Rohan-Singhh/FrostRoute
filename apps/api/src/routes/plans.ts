@@ -38,7 +38,7 @@ export function planMinute(
  * POST /runs/{id}/plans — ranks every recovery plan for every order at risk.
  * The run is settled to the current minute on a copy, never saved, so
  * working plans out changes nothing and never bumps the state version. The
- * proposal is stored as a PLAN# item in the run's partition, with its
+ * proposal is stored as a PLAN# item in the run's plans partition, with its
  * expiry and the state version it came from, so a later approval can name
  * it; storing it is conditioned on the run still being at that version.
  */

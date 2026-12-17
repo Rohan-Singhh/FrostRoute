@@ -375,7 +375,7 @@ describe("DynamoRunRepo plans", () => {
     });
     expect(ops[1]!.Put).toMatchObject({
       Item: {
-        PK: `RUN#${run.meta.runId}`,
+        PK: `RUN#${run.meta.runId}#PLANS`,
         SK: "PLAN#7a1c2a9e-8b7d-4c6e-9a5b-1d2e3f4a5b6c",
         expiresAt: Date.parse("2026-12-17T23:15:00.000Z") / 1000,
         data: proposal(),
@@ -416,7 +416,7 @@ describe("DynamoRunRepo plans", () => {
     expect((send.mock.calls[0]![0] as GetCommand).input).toEqual({
       TableName: "frostroute-test",
       Key: {
-        PK: `RUN#${run.meta.runId}`,
+        PK: `RUN#${run.meta.runId}#PLANS`,
         SK: "PLAN#7a1c2a9e-8b7d-4c6e-9a5b-1d2e3f4a5b6c",
       },
       ConsistentRead: true,
@@ -426,7 +426,7 @@ describe("DynamoRunRepo plans", () => {
     ).resolves.toBeNull();
   });
 
-  it("leaves proposals out when it reads the run", async () => {
+  it("leaves proposals out when it reads the run: they have their own partition", async () => {
     const run = sampleRun();
     const client = bareClient();
     const send = vi.spyOn(client, "send").mockImplementation(async () => ({
@@ -434,9 +434,15 @@ describe("DynamoRunRepo plans", () => {
       $metadata: {},
     }));
     await new DynamoRunRepo(client, "tbl").getRun(run.meta.runId);
-    expect((send.mock.calls[0]![0] as QueryCommand).input).toMatchObject({
-      FilterExpression: "NOT begins_with(SK, :plan)",
-      ExpressionAttributeValues: { ":plan": "PLAN#" },
+    const input = (send.mock.calls[0]![0] as QueryCommand).input;
+    expect(input).toMatchObject({
+      KeyConditionExpression: "PK = :pk",
+      ExpressionAttributeValues: { ":pk": `RUN#${run.meta.runId}` },
     });
+    // DynamoDB refuses a filter on a key attribute, so the query has none.
+    expect(input.FilterExpression).toBeUndefined();
+    expect(planItem(proposal(), run.meta.expiresAt).PK).not.toBe(
+      `RUN#${run.meta.runId}`,
+    );
   });
 });

@@ -69,18 +69,18 @@ DynamoDB (on demand)        PK/SK keys, TTL on expiresAt, IAM scoped to the one 
 
 One run is one DynamoDB partition, so a run is read with a single strongly consistent `Query` and never mixes with another run.
 
-| PK         | SK                  | Holds                                                                                                    |
-| ---------- | ------------------- | -------------------------------------------------------------------------------------------------------- |
-| `RUN#<id>` | `META`              | Run metadata, token hash, state version, clock, network and roads                                        |
-| `RUN#<id>` | `VEHICLE#<id>`      | One truck                                                                                                |
-| `RUN#<id>` | `STOCK#<wh>#<sku>`  | Available, reserved and stored units of one SKU at one warehouse                                         |
-| `RUN#<id>` | `ORDER#<id>`        | One customer order                                                                                       |
-| `RUN#<id>` | `SHIPMENT#<id>`     | One movement of units on a truck, with its route and departure minute                                    |
-| `RUN#<id>` | `DISRUPTION#<uuid>` | One fog event: zone, roads, time window and effect                                                       |
-| `RUN#<id>` | `EVENT#<seq>`       | One entry of the run's event log (clock command, departure, arrival)                                     |
-| `RUN#<id>` | `PLAN#<uuid>`       | One proposal of ranked plans, its state version and its expiry; `approval` once a plan of it is approved |
-| `RUN#<id>` | `RECEIPT#<uuid>`    | One approval receipt, keyed by the client's idempotency key                                              |
-| `SYSTEM`   | `RUNS#<yyyy-mm-dd>` | Runs created that UTC day                                                                                |
+| PK               | SK                  | Holds                                                                                                                                                                    |
+| ---------------- | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `RUN#<id>`       | `META`              | Run metadata, token hash, state version, clock, network and roads                                                                                                        |
+| `RUN#<id>`       | `VEHICLE#<id>`      | One truck                                                                                                                                                                |
+| `RUN#<id>`       | `STOCK#<wh>#<sku>`  | Available, reserved and stored units of one SKU at one warehouse                                                                                                         |
+| `RUN#<id>`       | `ORDER#<id>`        | One customer order                                                                                                                                                       |
+| `RUN#<id>`       | `SHIPMENT#<id>`     | One movement of units on a truck, with its route and departure minute                                                                                                    |
+| `RUN#<id>`       | `DISRUPTION#<uuid>` | One fog event: zone, roads, time window and effect                                                                                                                       |
+| `RUN#<id>`       | `EVENT#<seq>`       | One entry of the run's event log (clock command, departure, arrival)                                                                                                     |
+| `RUN#<id>#PLANS` | `PLAN#<uuid>`       | One proposal of ranked plans, its state version and its expiry; `approval` once a plan of it is approved. A partition of its own, so reading a run never reads proposals |
+| `RUN#<id>`       | `RECEIPT#<uuid>`    | One approval receipt, keyed by the client's idempotency key                                                                                                              |
+| `SYSTEM`         | `RUNS#<yyyy-mm-dd>` | Runs created that UTC day                                                                                                                                                |
 
 - Every item carries `expiresAt` (epoch seconds, 24 h; a `PLAN#` item its own 15-minute expiry, never later than the run's). DynamoDB TTL deletes them eventually; the API also treats an expired run as gone, because TTL can lag by days.
 - Creating a run is one `TransactWriteItems`: increment the day counter under its limit, then put every item with `attribute_not_exists(PK)`. Either the whole run exists or none of it does, and the quota is never consumed by a failed create.
@@ -88,7 +88,7 @@ One run is one DynamoDB partition, so a run is read with a single strongly consi
 - Inventory states are `available`, `reserved` and `stored` at warehouses, plus `inTransit` and `delivered` derived from shipments. Their sum per SKU is the ledger total, which later checkpoints must keep constant.
 
 - Approving a plan is one `TransactWriteItems` (`storage/commitPlan.ts`): `META` conditioned on the version, `PLAN#` updated with its approval mark only if it exists and has none, `RECEIPT#` put only if the key is new, each changed `STOCK#`, `SHIPMENT#` and `VEHICLE#` item conditioned on its values as read (new ones on not existing), and the new `EVENT#` items. Receipts are read with the run and served in its view; `saveRun` never writes them, so later commands and resets keep them.
-- `PLAN#` items are written by `savePlan` in a transaction with a `ConditionCheck` on `META`'s state version, so a proposal is only stored for the state it was worked out from. Reading a run filters them out (`NOT begins_with(SK, "PLAN#")`); `getPlan` reads one by its ID.
+- `PLAN#` items are written by `savePlan` in a transaction with a `ConditionCheck` on `META`'s state version, so a proposal is only stored for the state it was worked out from. They live in their own partition (`RUN#<id>#PLANS`), so reading a run never reads them: DynamoDB refuses a query filter on a key attribute. `getPlan` reads one by its ID. `tests/integration/dynamoFlow.test.ts` runs the smoke test's flow through `DynamoRunRepo` against an in-memory DynamoDB (`tests/support/fakeDynamo.ts`) that enforces the service's request rules.
 
 ## Simulation clock
 

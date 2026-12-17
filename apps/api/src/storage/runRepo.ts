@@ -23,6 +23,7 @@ import {
   metaItem,
   planItem,
   planSk,
+  plansPk,
   runPk,
   runToItems,
   type StoredPlan,
@@ -298,9 +299,8 @@ export class DynamoRunRepo implements RunRepo {
         new QueryCommand({
           TableName: this.tableName,
           KeyConditionExpression: "PK = :pk",
-          // Proposals live in the partition too, but are read only by planId.
-          FilterExpression: "NOT begins_with(SK, :plan)",
-          ExpressionAttributeValues: { ":pk": runPk(runId), ":plan": "PLAN#" },
+          // Proposals live in a partition of their own, so they are never read here.
+          ExpressionAttributeValues: { ":pk": runPk(runId) },
           ConsistentRead: true,
           ExclusiveStartKey,
         }),
@@ -416,7 +416,7 @@ export class DynamoRunRepo implements RunRepo {
     const { Item } = await this.client.send(
       new GetCommand({
         TableName: this.tableName,
-        Key: { PK: runPk(runId), SK: planSk(planId) },
+        Key: { PK: plansPk(runId), SK: planSk(planId) },
         ConsistentRead: true,
       }),
     );

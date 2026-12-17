@@ -23,9 +23,11 @@ import {
  *   SHIPMENT#<id>             one shipment
  *   DISRUPTION#<uuid>         one fog event and the roads it affects
  *   EVENT#<seq, 6 digits>     one entry of the run's history (clock commands, departures, arrivals)
- *   PLAN#<uuid>               one proposal of ranked recovery plans, with its own expiry
- *                             (and `approval` once one of its plans is approved)
  *   RECEIPT#<uuid>            one approval receipt, keyed by the client's idempotency key
+ * Proposals of ranked recovery plans live in a partition of their own,
+ * PK = RUN#<uuid>#PLANS, SK = PLAN#<uuid>, with their own expiry (and
+ * `approval` once one of their plans is approved). Reading a run therefore
+ * never reads its proposals: DynamoDB cannot filter a query on a key attribute.
  * Entities sit under `data` so their fields never collide with key attributes.
  * Every item carries expiresAt (epoch seconds) for DynamoDB TTL.
  */
@@ -124,6 +126,8 @@ export function eventItems(run: StoredRun, events = run.events): Item[] {
 }
 
 export const planSk = (planId: string) => `PLAN#${planId}`;
+/** The partition holding a run's proposals, apart from the run itself. */
+export const plansPk = (runId: string) => `${runPk(runId)}#PLANS`;
 
 /**
  * A stored proposal. Its TTL is its own expiry, never later than the run's;
@@ -132,7 +136,7 @@ export const planSk = (planId: string) => `PLAN#${planId}`;
 export function planItem(proposal: PlanProposal, runExpiresAt: number): Item {
   const own = Math.ceil(Date.parse(proposal.expiresAt) / 1000);
   return {
-    PK: runPk(proposal.runId),
+    PK: plansPk(proposal.runId),
     SK: planSk(proposal.planId),
     expiresAt: Math.min(own, runExpiresAt),
     data: proposal,

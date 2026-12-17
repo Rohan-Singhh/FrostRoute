@@ -138,7 +138,7 @@ describe("approval transaction", () => {
     ).toBe(c.previous.meta.stateVersion + 1);
     // 1: the proposal exists and was never approved.
     expect(ops[1]!.Update).toMatchObject({
-      Key: { PK, SK: `PLAN#${c.planId}` },
+      Key: { PK: `${PK}#PLANS`, SK: `PLAN#${c.planId}` },
       UpdateExpression: "SET #approval = :approval",
       ConditionExpression:
         "attribute_exists(PK) AND attribute_not_exists(#approval)",
