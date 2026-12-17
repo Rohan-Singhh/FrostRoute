@@ -11,7 +11,6 @@ import {
   compareOptions,
   divRound,
   penalty,
-  priceDraft,
   priceQuantities,
   recoveryFor,
   rejectionsFor,
@@ -21,13 +20,13 @@ import {
   tollMetres,
   totalOf,
   tripStart,
-  type OptionDraft,
   type RecoveryContext,
 } from "../../packages/engine/src/index";
 import { synthetic } from "../fixtures/synthetic";
 import {
   WORKED_MINUTE,
   workedExample,
+  workedOps,
   workedRates,
 } from "../fixtures/workedExample";
 import corridorRates from "../../data/rates.json";
@@ -49,68 +48,14 @@ const byStrategy = (list: RecoveryOption[], strategy: string) =>
 const amounts = (o: RecoveryOption) =>
   Object.fromEntries(o.costs.map((l) => [l.kind, l.amountPaise]));
 
-/**
- * The worked example's third plan: store the incoming load at B and supply C
- * from D's surplus with Truck 2. Its strategy arrives in a later checkpoint;
- * here its quantities are priced exactly as the example states them.
- */
+/** The worked example's third plan, from the substitution strategy. */
+const SUBSTITUTE = "substitute:SHP-1:WH-B:WH-D";
+const DETOUR = "detour:SHP-1:E-BX-B.E-B-YNR.E-YNR-SML.E-SML-C";
 function substitution(s: NetworkSnapshot, c: RecoveryContext) {
-  const draft: OptionDraft = {
-    id: "substitute:ORD-1:WH-D",
-    strategy: "substitute",
-    title: "Store the load at Warehouse B and supply Customer C from D",
-    orderIds: ["ORD-1"],
-    changes: {
-      reroutes: [],
-      newShipments: [
-        {
-          orderId: "ORD-1",
-          skuId: "SKU-BLANKET",
-          quantity: 100,
-          originId: "WH-D",
-          destinationId: "CUST-C",
-          vehicleId: "TRK-2",
-          route: ["E-D-C"],
-          departMinute: 416,
-        },
-      ],
-      stockMoves: [
-        {
-          warehouseId: "WH-D",
-          skuId: "SKU-BLANKET",
-          units: 100,
-          from: "available",
-          to: "reserved",
-        },
-      ],
-    },
-    // 30 minutes of extra elapsed time: inside the hour of slack.
-    arrivals: [
-      {
-        orderId: "ORD-1",
-        plannedEta: 500,
-        eta: 530,
-        minutesLate: 0,
-        plannedMinutesLate: 0,
-      },
-    ],
-    waitingMinutes: 0,
-    warnings: [],
-    quantities: {
-      ...NO_CHANGE,
-      distance: [
-        { vehicleId: "TRK-1", metres: 10_000 },
-        { vehicleId: "TRK-2", metres: 20_000 },
-      ],
-      handledUnits: 100,
-      storedUnitDays: 100,
-      dispatchedUnits: 100,
-      vehicleTrips: 1,
-      replenishedUnits: 100,
-      late: [{ orderId: "ORD-1", minutesLate: 0, plannedMinutesLate: 0 }],
-    },
-  };
-  return priceDraft(s, c, draft);
+  return shipmentOptions(s, "SHP-1", WORKED_MINUTE, {
+    ...c,
+    ops: workedOps(),
+  }).options.find((o) => o.id === SUBSTITUTE)!;
 }
 
 describe("the worked example", () => {
@@ -137,7 +82,7 @@ describe("the worked example", () => {
     expect(wait!.partial).toBe(false);
   });
 
-  it("detours via YNR and SML: 120 extra km x Rs 12 + 2 late hours x Rs 500 = Rs 2,440", () => {
+  it("detours via B, YNR and SML: 120 extra km x Rs 12 + 2 late hours x Rs 500 = Rs 2,440", () => {
     const detours = byStrategy(options(workedExample()), "detour");
     expect(detours).toHaveLength(1);
     const d = detours[0]!;
@@ -145,9 +90,9 @@ describe("the worked example", () => {
       {
         shipmentId: "SHP-1",
         vehicleId: "TRK-1",
-        fromNodeId: "WH-B",
+        fromNodeId: "J-BX",
         fromMinute: 147,
-        route: ["E-B-YNR", "E-YNR-SML", "E-SML-C"],
+        route: ["E-BX-B", "E-B-YNR", "E-YNR-SML", "E-SML-C"],
       },
     ]);
     // 3 hours longer than the planned 500.
@@ -180,11 +125,11 @@ describe("the worked example", () => {
       ...options(s),
       substitution(s, ctx()),
     ]);
-    expect(c.recommendedId).toBe("substitute:ORD-1:WH-D");
+    expect(c.recommendedId).toBe(SUBSTITUTE);
     expect(c.partial).toBe(false);
     expect(c.savings).toEqual([
       {
-        optionId: "detour:SHP-1:E-B-YNR.E-YNR-SML.E-SML-C",
+        optionId: DETOUR,
         paise: 63_300,
         partial: false,
       },
@@ -200,9 +145,9 @@ describe("the worked example", () => {
       ...options(s, WORKED_MINUTE, ctx(700)),
       sub,
     ]);
-    expect(c.recommendedId).toBe("detour:SHP-1:E-B-YNR.E-YNR-SML.E-SML-C");
+    expect(c.recommendedId).toBe(DETOUR);
     expect(c.savings[0]).toEqual({
-      optionId: "substitute:ORD-1:WH-D",
+      optionId: SUBSTITUTE,
       paise: 6_700,
       partial: false,
     });
@@ -220,8 +165,8 @@ describe("the worked example", () => {
       },
     ]);
     const c = compareOptions("ORD-1", WORKED_MINUTE, [...options(s), sub]);
-    expect(c.recommendedId).toBe("detour:SHP-1:E-B-YNR.E-YNR-SML.E-SML-C");
-    expect(c.options.at(-1)!.id).toBe("substitute:ORD-1:WH-D");
+    expect(c.recommendedId).toBe(DETOUR);
+    expect(c.options.at(-1)!.id).toBe(SUBSTITUTE);
     expect(c.savings.map((x) => x.optionId)).toEqual(["wait:SHP-1"]);
   });
 });
@@ -256,7 +201,7 @@ describe("pricing rules", () => {
       endMinute: 500,
     });
     expect(options(s).map((o) => o.strategy)).toEqual(["wait"]);
-    expect(routeRejections(s, ["E-B-KNL", "E-KNL-H", "E-H-D"], 147)).toEqual([
+    expect(routeRejections(s, ["E-BX-KNL", "E-KNL-H", "E-H-D"], 147)).toEqual([
       {
         code: "road-closed",
         message: "Uses Road H-D, which fog has closed.",
@@ -301,13 +246,13 @@ describe("pricing rules", () => {
 
   it("starts every plan where the truck can turn: its next node, or where it holds", () => {
     const s = workedExample();
-    // On the RJP-B road: from B when it gets there.
+    // On the RJP-BX road: from junction BX when it gets there.
     expect(tripStart(s, "SHP-1", 130)).toMatchObject({
-      nodeId: "WH-B",
+      nodeId: "J-BX",
       minute: 147,
-      remaining: ["E-B-KNL", "E-KNL-H", "E-H-D", "E-D-C"],
+      remaining: ["E-BX-KNL", "E-KNL-H", "E-H-D", "E-D-C"],
       baselineEta: 500,
-      baselineMetres: 245_900,
+      baselineMetres: 223_000,
     });
     // Holding at the hub: from the hub, now.
     expect(tripStart(s, "SHP-1", 310)).toMatchObject({
@@ -324,7 +269,7 @@ describe("pricing rules", () => {
 
   it("leaves out sunk costs: distance driven and time already waited", () => {
     const s = workedExample();
-    // Priced from A, from B or from KNL, the wait costs the same.
+    // Priced from A, from BX or from KNL, the wait costs the same.
     for (const minute of [0, WORKED_MINUTE, 260]) {
       expect(byStrategy(options(s, minute), "wait")[0]!.totalPaise).toBe(
         310_000,

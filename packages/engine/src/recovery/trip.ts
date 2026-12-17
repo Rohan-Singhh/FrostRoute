@@ -1,5 +1,6 @@
 import type {
   NetworkSnapshot,
+  OptionArrival,
   Shipment,
   Strategy,
 } from "../../../contracts/src/index";
@@ -123,4 +124,87 @@ export function nodeName(s: NetworkSnapshot, id: string): string {
     s.roads.junctions.find((j) => j.id === id)?.name ??
     id
   );
+}
+
+/**
+ * An order's arrival if this shipment arrives at `eta`: the order arrives
+ * with its last shipment, and its other shipments keep their current ETAs.
+ */
+export function orderArrival(
+  s: NetworkSnapshot,
+  start: TripStart,
+  eta: number,
+): OptionArrival {
+  const x = start.shipment;
+  const order = s.orders.find((o) => o.id === x.orderId)!;
+  const others = s.shipments
+    .filter((o) => o.orderId === order.id && o.id !== x.id)
+    .map((o) => o.deliveredMinute ?? routeTimeline(s, o).arriveMinute);
+  const rest = Math.max(0, ...others);
+  const arrives = Math.max(eta, rest);
+  const planned = Math.max(start.baselineEta, rest);
+  return {
+    orderId: order.id,
+    plannedEta: planned,
+    eta: arrives,
+    minutesLate: Math.max(0, arrives - order.deadlineMinute),
+    plannedMinutesLate: Math.max(0, planned - order.deadlineMinute),
+  };
+}
+
+/** The quickest road route to a node, by undisrupted travel time. */
+export interface FastRoute {
+  route: string[];
+  minutes: number;
+  metres: number;
+}
+
+/**
+ * Quickest routes from a node to every node it can reach, by undisrupted
+ * travel time (Dijkstra), avoiding the given roads and never passing through
+ * a customer's site. Ties go to the route whose road IDs sort first, so the
+ * result is deterministic.
+ */
+export function fastestRoutes(
+  s: NetworkSnapshot,
+  from: string,
+  avoid: ReadonlySet<string> = new Set(),
+): Map<string, FastRoute> {
+  const customers = new Set(
+    s.locations.filter((l) => l.kind === "customer").map((l) => l.id),
+  );
+  const edges = [...s.roads.edges]
+    .filter((e) => !avoid.has(e.id))
+    .sort((a, b) => a.id.localeCompare(b.id));
+  const best = new Map<string, FastRoute>([
+    [from, { route: [], minutes: 0, metres: 0 }],
+  ]);
+  const done = new Set<string>();
+  const better = (a: FastRoute, b: FastRoute | undefined) =>
+    !b ||
+    a.minutes < b.minutes ||
+    (a.minutes === b.minutes && a.route.join(",") < b.route.join(","));
+  for (;;) {
+    let node: string | null = null;
+    for (const [id, r] of best) {
+      if (done.has(id)) continue;
+      if (node === null || better(r, best.get(node))) node = id;
+    }
+    if (node === null) break;
+    done.add(node);
+    // A route may end at a customer but not pass through one.
+    if (node !== from && customers.has(node)) continue;
+    const here = best.get(node)!;
+    for (const e of edges) {
+      const next = e.from === node ? e.to : e.to === node ? e.from : null;
+      if (!next || done.has(next)) continue;
+      const candidate = {
+        route: [...here.route, e.id],
+        minutes: here.minutes + e.travelMinutes,
+        metres: here.metres + e.lengthMetres,
+      };
+      if (better(candidate, best.get(next))) best.set(next, candidate);
+    }
+  }
+  return best;
 }

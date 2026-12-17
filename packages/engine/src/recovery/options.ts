@@ -1,12 +1,12 @@
 import type {
   NetworkSnapshot,
-  OptionArrival,
   RateCard,
   RecoveryComparison,
   RecoveryOption,
+  Rejection,
   RoadStretches,
+  WarehouseOps,
 } from "../../../contracts/src/index";
-import { routeTimeline } from "../movement";
 import { orderImpacts } from "../disruption";
 import {
   NO_CHANGE,
@@ -17,9 +17,16 @@ import {
   type PlanQuantities,
 } from "./cost";
 import { rejectionsFor } from "./feasibility";
-import { routeMetres, tripStart, type RoutePlan, type TripStart } from "./trip";
+import {
+  orderArrival,
+  routeMetres,
+  tripStart,
+  type RoutePlan,
+  type TripStart,
+} from "./trip";
 import { waitPlan } from "./strategies/wait";
 import { detourPlans } from "./strategies/detour";
+import { substitutePlans } from "./strategies/substitute";
 
 /**
  * Costed recovery options for orders at risk. Pure: the same snapshot,
@@ -30,6 +37,11 @@ export interface RecoveryContext {
   rates: RateCard;
   /** Named stretches of each road, for tolls. Without them tolls are unknown. */
   stretches?: RoadStretches;
+  /**
+   * How warehouses load, unload and store. Warehouse substitution is offered
+   * only when it is given.
+   */
+  ops?: WarehouseOps;
 }
 
 /** Detours kept per shipment: the cheapest feasible ones. */
@@ -39,7 +51,11 @@ export const MAX_DETOURS = 3;
 export type OptionDraft = Omit<
   RecoveryOption,
   "costs" | "totalPaise" | "partial" | "feasible" | "rejections"
-> & { quantities: PlanQuantities };
+> & {
+  quantities: PlanQuantities;
+  /** Reasons found while building the plan that its changes cannot show (no truck to name, say). */
+  rejections?: Rejection[];
+};
 
 /** Prices a plan and checks it can be carried out. Every strategy ends here. */
 export function priceDraft(
@@ -47,41 +63,15 @@ export function priceDraft(
   ctx: RecoveryContext,
   draft: OptionDraft,
 ): RecoveryOption {
-  const { quantities, ...plan } = draft;
+  const { quantities, rejections: found = [], ...plan } = draft;
   const costs = priceQuantities(s, ctx.rates, quantities);
-  const rejections = rejectionsFor(s, plan);
+  const rejections = [...found, ...rejectionsFor(s, plan, ctx.ops)];
   return {
     ...plan,
     costs,
     ...totalOf(costs),
     feasible: rejections.length === 0,
     rejections,
-  };
-}
-
-/**
- * An order's arrival if this shipment arrives at `eta`: the order arrives
- * with its last shipment, and its other shipments keep their current ETAs.
- */
-export function orderArrival(
-  s: NetworkSnapshot,
-  start: TripStart,
-  eta: number,
-): OptionArrival {
-  const x = start.shipment;
-  const order = s.orders.find((o) => o.id === x.orderId)!;
-  const others = s.shipments
-    .filter((o) => o.orderId === order.id && o.id !== x.id)
-    .map((o) => o.deliveredMinute ?? routeTimeline(s, o).arriveMinute);
-  const rest = Math.max(0, ...others);
-  const arrives = Math.max(eta, rest);
-  const planned = Math.max(start.baselineEta, rest);
-  return {
-    orderId: order.id,
-    plannedEta: planned,
-    eta: arrives,
-    minutesLate: Math.max(0, arrives - order.deadlineMinute),
-    plannedMinutesLate: Math.max(0, planned - order.deadlineMinute),
   };
 }
 
@@ -147,7 +137,10 @@ export function priceRoutePlan(
   });
 }
 
-/** Wait and the cheapest feasible detours for one shipment at a minute. */
+/**
+ * Wait, the cheapest feasible detours and (with warehouse operations given)
+ * every warehouse substitution for one shipment at a minute.
+ */
 export function shipmentOptions(
   s: NetworkSnapshot,
   shipmentId: string,
@@ -168,7 +161,15 @@ export function shipmentOptions(
         a.id.localeCompare(b.id),
     )
     .slice(0, MAX_DETOURS);
-  return { options: [wait, ...detours], routesConsidered: plans.length };
+  const substitutes = ctx.ops
+    ? substitutePlans(s, start, minute, { ...ctx, ops: ctx.ops }).map((d) =>
+        priceDraft(s, ctx, d),
+      )
+    : [];
+  return {
+    options: [wait, ...detours, ...substitutes],
+    routesConsidered: plans.length,
+  };
 }
 
 /** Every option for an order's undelivered shipments, compared. Null when none can change. */

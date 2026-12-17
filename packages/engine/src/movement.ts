@@ -49,7 +49,8 @@ export interface Hold {
   endMinute: number;
   /** Is the node a place a loaded truck may wait (warehouse, hub or truck stop)? */
   permitted: boolean;
-  disruptionId: string;
+  /** The fog that caused it, or null for a hold a plan set (shipment.notBefore). */
+  disruptionId: string | null;
 }
 
 export interface Timeline {
@@ -280,34 +281,52 @@ export function routeTimeline(
   shipment: Pick<
     Shipment,
     "id" | "route" | "originId" | "destinationId" | "departMinute"
-  >,
+  > &
+    Partial<Pick<Shipment, "notBefore">>,
   disruptions: readonly Disruption[] = s.disruptions,
 ): Timeline {
   const oriented = orient(s, shipment, disruptions);
+  const release = (index: number) =>
+    Math.max(
+      -Infinity,
+      ...(shipment.notBefore ?? [])
+        .filter((n) => n.edgeIndex === index)
+        .map((n) => n.minute),
+    );
   const legs: Leg[] = [];
   const holds: Hold[] = [];
   const touched = new Set<string>();
   let t = shipment.departMinute;
 
-  const hold = (o: Oriented, until: number, id: string) => {
+  const holdAt = (
+    nodeId: string,
+    lngLat: LngLat,
+    until: number,
+    id: string | null,
+  ) => {
     const last = holds[holds.length - 1];
-    if (last && last.nodeId === o.fromNode && last.endMinute === t) {
+    if (last && last.nodeId === nodeId && last.endMinute === t) {
       last.endMinute = until; // one continuous wait at the same node
     } else {
       holds.push({
-        nodeId: o.fromNode,
-        lngLat: o.coordinates[0]!,
+        nodeId,
+        lngLat,
         startMinute: t,
         endMinute: until,
-        permitted: holdingPermitted(s, o.fromNode),
+        permitted: holdingPermitted(s, nodeId),
         disruptionId: id,
       });
     }
-    touched.add(id);
+    if (id) touched.add(id);
     t = until;
   };
+  const hold = (o: Oriented, until: number, id: string | null) =>
+    holdAt(o.fromNode, o.coordinates[0]!, until, id);
 
   oriented.forEach((o, i) => {
+    // A plan's start: the truck leaves this node no earlier than the plan says.
+    const released = release(i);
+    if (released > t) hold(o, released, null);
     if (holdingPermitted(s, o.fromNode)) {
       const ahead = waitAhead(s, oriented, i, t);
       if (ahead && ahead.wait > 0) hold(o, t + ahead.wait, ahead.id);
@@ -328,6 +347,18 @@ export function routeTimeline(
     });
     t = driven.exit;
   });
+  // A plan that ends the trip where the truck already is records the arrival
+  // no earlier than the plan's start.
+  const end = release(oriented.length);
+  const lastLeg = oriented[oriented.length - 1];
+  if (end > t && lastLeg) {
+    holdAt(
+      lastLeg.toNode,
+      lastLeg.coordinates[lastLeg.coordinates.length - 1]!,
+      end,
+      null,
+    );
+  }
 
   return {
     legs,

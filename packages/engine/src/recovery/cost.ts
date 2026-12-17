@@ -299,6 +299,28 @@ export function tollDelta(
   }));
 }
 
+/**
+ * Metres on each toll class over several routes driven in addition to the
+ * plan's original roads (a new truck's whole trip, say), in card order. Null
+ * when any road's stretches are unknown.
+ */
+export function tollOn(
+  card: RateCard,
+  stretches: RoadStretches | undefined,
+  routes: readonly (readonly string[])[],
+): PlanQuantities["toll"] {
+  const sum = new Map<string, number>();
+  for (const route of routes) {
+    const m = tollMetres(card, stretches, route);
+    if (!m) return null;
+    for (const [id, metres] of m) sum.set(id, (sum.get(id) ?? 0) + metres);
+  }
+  return (card.tolls ?? []).map((c) => ({
+    classId: c.id,
+    metres: sum.get(c.id) ?? 0,
+  }));
+}
+
 // ---- Comparing options ----------------------------------------------------
 
 const STRATEGY_ORDER: Record<Strategy, number> = {

@@ -1,12 +1,16 @@
+import { useMemo } from "react";
 import type {
   NetworkSnapshot,
+  OpsFigure,
   RateCard,
   RecoveryComparison,
   RecoveryOption,
+  WarehouseOps,
 } from "../../../../packages/contracts/src/index";
 import {
   MAX_DETOUR_ROADS,
   MAX_DETOURS,
+  previewPlan,
 } from "../../../../packages/engine/src/index";
 import {
   BASIS_LABEL,
@@ -94,8 +98,134 @@ function HowCosts(props: { card: RateCard; s: NetworkSnapshot }) {
         {RECOVERY_CONTEXT.stretches && (
           <p className="text-slate-600">{RECOVERY_CONTEXT.stretches.source}</p>
         )}
+        {RECOVERY_CONTEXT.ops && <HowStoring ops={RECOVERY_CONTEXT.ops} />}
       </div>
     </details>
+  );
+}
+
+/** The rules and figures behind storing a load and supplying from elsewhere. */
+function HowStoring(props: { ops: WarehouseOps }) {
+  const { ops } = props;
+  const figures: [string, OpsFigure, string][] = [
+    [
+      "Unloading",
+      ops.unloadSecondsPerUnit,
+      `${ops.unloadSecondsPerUnit.value} seconds a unit`,
+    ],
+    [
+      "Loading",
+      ops.loadSecondsPerUnit,
+      `${ops.loadSecondsPerUnit.value} seconds a unit`,
+    ],
+    [
+      "Storage time",
+      ops.storageDays,
+      `${ops.storageDays.value} day${ops.storageDays.value === 1 ? "" : "s"}`,
+    ],
+  ];
+  return (
+    <div data-testid="storing-note" className="grid gap-2">
+      <p>
+        <span className="font-medium">Storing the load elsewhere.</span> The
+        truck takes its load to a warehouse it can reach on open roads (one on
+        its route first), within that warehouse&apos;s receiving hours and
+        space; another warehouse with enough free stock, permission to supply
+        other sites&apos; orders and a free truck of its own sends the same
+        number of units to the customer by a route with no closed road. Stock
+        set aside for other orders is never used. The diverted truck pays only
+        for roads off its route; the distance it no longer drives is not counted
+        as a saving, because its trip home then differs and is not modelled. The
+        replacement truck&apos;s whole trip is extra, one way.{" "}
+        {ops.disposition.text}
+      </p>
+      <ul className="grid gap-1">
+        {figures.map(([label, f, value]) => (
+          <li key={label} className="min-w-0">
+            <span className="font-medium">{label}</span>: {value}{" "}
+            <Pill tone={f.basis === "sourced" ? "emerald" : "amber"}>
+              {BASIS_LABEL[f.basis]}
+            </Pill>
+            <span className="block text-slate-600">{f.note}</span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+/**
+ * What a substitution does, step by step, and the stock it would move,
+ * worked out on a copy of the run: nothing changes until it is approved.
+ */
+function SubstitutionSteps(props: {
+  option: RecoveryOption;
+  s: NetworkSnapshot;
+  minute: number;
+  at: (minute: number) => string;
+}) {
+  const { option: o, s, at } = props;
+  const sub = o.substitution!;
+  const name = (id: string) => s.locations.find((l) => l.id === id)?.name ?? id;
+  const truck = (id: string | null) =>
+    s.vehicles.find((v) => v.id === id)?.name ?? "a truck";
+  const order = s.orders.find((x) => x.id === o.orderIds[0]);
+  const customer = order ? name(order.customerId) : "the customer";
+  const preview = useMemo(
+    () =>
+      o.feasible ? previewPlan(s, o, props.minute, RECOVERY_CONTEXT.ops) : null,
+    [s, o, props.minute],
+  );
+  const st = sub.storage;
+  const sp = sub.supply;
+  const changed =
+    preview?.ok === true
+      ? preview.preview.stock.filter(
+          (r) =>
+            r.with.available !== r.without.available ||
+            r.with.stored !== r.without.stored,
+        )
+      : [];
+  return (
+    <div className="mt-1 text-xs text-slate-700" data-testid="substitution">
+      <ol className="list-decimal pl-5">
+        <li>
+          {truck(st.vehicleId)} takes its {st.units} units to{" "}
+          {name(st.warehouseId)}, arriving {at(st.arriveMinute)}. They are
+          unloaded ({duration(st.unloadMinutes)}
+          {st.unloadStartMinute > st.arriveMinute &&
+            `, from ${at(st.unloadStartMinute)} when receiving opens`}
+          ) and stored for {st.storedDays} day
+          {st.storedDays === 1 ? "" : "s"}. {st.disposition}
+        </li>
+        <li>
+          {name(sp.warehouseId)} loads {sp.units} units from its free stock onto{" "}
+          {truck(sp.vehicleId)} ({duration(sp.loadMinutes)}, from{" "}
+          {at(sp.loadStartMinute)}), which leaves at {at(sp.departMinute)} and
+          reaches {customer} at {at(sp.arriveMinute)}.
+        </li>
+      </ol>
+      {changed.length > 0 && preview?.ok && (
+        <p className="mt-1" data-testid="preview-stock">
+          Stock at the end of the day, without this plan → with it:{" "}
+          {changed
+            .map((r) => {
+              const parts: string[] = [];
+              if (r.with.available !== r.without.available) {
+                parts.push(
+                  `on the shelf ${r.without.available} → ${r.with.available}`,
+                );
+              }
+              if (r.with.stored !== r.without.stored) {
+                parts.push(`stored ${r.without.stored} → ${r.with.stored}`);
+              }
+              return `${name(r.warehouseId)} ${parts.join(", ")}`;
+            })
+            .join("; ")}
+          . {preview.preview.totalUnits.after} units in the network either way.
+        </p>
+      )}
+    </div>
   );
 }
 
@@ -105,13 +235,17 @@ function OptionCard(props: {
   /** Extra cost against the recommended option. */
   more: number | null;
   s: NetworkSnapshot;
+  minute: number;
   at: (minute: number) => string;
 }) {
   const { option: o, s, at } = props;
   const arrival = o.arrivals[0]!;
-  const roads = o.changes.reroutes.flatMap((r) =>
-    r.route.map((id) => s.roads.edges.find((e) => e.id === id)?.name ?? id),
-  );
+  // A substitution lists its own steps; a road plan lists its roads.
+  const roads = o.substitution
+    ? []
+    : o.changes.reroutes.flatMap((r) =>
+        r.route.map((id) => s.roads.edges.find((e) => e.id === id)?.name ?? id),
+      );
   return (
     <li
       className={`min-w-0 rounded-xl border p-3 ${
@@ -125,34 +259,45 @@ function OptionCard(props: {
     >
       <div className="flex flex-wrap items-center gap-2">
         <span className="font-medium">{o.title}</span>
-        {props.recommended && <Pill tone="emerald">Cheapest</Pill>}
+        {props.recommended && (
+          <Pill tone="emerald">
+            {o.partial ? "Lowest known cost" : "Cheapest"}
+          </Pill>
+        )}
         {!o.feasible && <Pill tone="red">Not possible</Pill>}
       </div>
-      <p className="mt-1 text-slate-700" data-testid="option-summary">
-        Arrives {at(arrival.eta)} ·{" "}
-        {arrival.minutesLate > 0
-          ? `${duration(arrival.minutesLate)} late`
-          : "on time"}{" "}
-        · extra cost{" "}
-        <span className="font-semibold">{money(o.totalPaise)}</span>
-        {o.partial && " plus unknown costs"}
-        {props.more !== null &&
-          props.more > 0 &&
-          ` (${money(props.more)} more than the cheapest)`}
-      </p>
-      {roads.length > 0 && (
-        <p className="mt-1 text-xs text-slate-600">
-          Roads: {roads.join(" → ")}
-        </p>
-      )}
-      {o.costs.length > 0 ? (
-        <ul className="mt-1 list-disc pl-5 text-xs text-slate-700">
-          {o.costs.map((l) => (
-            <li key={`${l.rateKey}-${l.label}`}>{lineText(l)}</li>
-          ))}
-        </ul>
-      ) : (
-        <p className="mt-1 text-xs text-slate-600">No extra cost.</p>
+      {!o.feasible ? null : (
+        <>
+          <p className="mt-1 text-slate-700" data-testid="option-summary">
+            Arrives {at(arrival.eta)} ·{" "}
+            {arrival.minutesLate > 0
+              ? `${duration(arrival.minutesLate)} late`
+              : "on time"}{" "}
+            · extra cost{" "}
+            <span className="font-semibold">{money(o.totalPaise)}</span>
+            {o.partial && " plus unknown costs"}
+            {props.more !== null &&
+              props.more > 0 &&
+              ` (${money(props.more)} more than the cheapest)`}
+          </p>
+          {roads.length > 0 && (
+            <p className="mt-1 text-xs text-slate-600">
+              Roads: {roads.join(" → ")}
+            </p>
+          )}
+          {o.substitution && (
+            <SubstitutionSteps option={o} s={s} minute={props.minute} at={at} />
+          )}
+          {o.costs.length > 0 ? (
+            <ul className="mt-1 list-disc pl-5 text-xs text-slate-700">
+              {o.costs.map((l) => (
+                <li key={`${l.rateKey}-${l.label}`}>{lineText(l)}</li>
+              ))}
+            </ul>
+          ) : (
+            <p className="mt-1 text-xs text-slate-600">No extra cost.</p>
+          )}
+        </>
       )}
       {o.rejections.map((r) => (
         <p key={r.message} className="mt-1 text-xs text-red-700">
@@ -219,6 +364,7 @@ export function RecoveryPanel(props: {
                     best && o.feasible ? o.totalPaise - best.totalPaise : null
                   }
                   s={s}
+                  minute={c.minute}
                   at={at}
                 />
               ))}

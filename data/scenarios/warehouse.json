@@ -1,0 +1,27 @@
+{
+  "id": "corridor-warehouse-ops",
+  "title": "How the corridor's warehouses handle a substitution",
+  "note": "Times for unloading a diverted load, loading a replacement and storing the diverted units, used when a plan stores a truck's load at one warehouse and supplies the customer from another. No published figure was found for any of them, so each is an assumption with its reasoning. Opening hours are each warehouse's receiving window in the network: Agra receives from 07:00 to 01:00, Delhi and Kanpur all day.",
+  "unloadSecondsPerUnit": {
+    "value": 36,
+    "basis": "assumption",
+    "sources": [],
+    "note": "About 100 cartons an hour: a small crew unloading 12 kg cartons by hand from a 2-axle truck. Not measured; no source found."
+  },
+  "loadSecondsPerUnit": {
+    "value": 36,
+    "basis": "assumption",
+    "sources": [],
+    "note": "About 100 cartons an hour to pick and load a replacement, the same pace as unloading. Not measured; no source found."
+  },
+  "storageDays": {
+    "value": 1,
+    "basis": "assumption",
+    "sources": [],
+    "note": "The storing warehouse holds the diverted cartons for one day before using them for its own orders. Chosen for the demo; the real time depends on that warehouse's own demand."
+  },
+  "disposition": {
+    "kind": "use-locally",
+    "text": "The storing warehouse keeps the units and uses them for its own orders; nothing is sent back."
+  }
+}

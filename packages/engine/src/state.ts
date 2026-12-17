@@ -184,11 +184,19 @@ export function validateNetwork(s: NetworkSnapshot): Violation[] {
   const load = new Map<string, { grams: number; litres: number }>();
   const plannedFrom = new Map<string, number>();
   for (const x of s.shipments) {
-    const order = orders.get(x.orderId);
+    const order = x.orderId === undefined ? undefined : orders.get(x.orderId);
     const sku = skus.get(x.skuId);
     const vehicle = vehicles.get(x.vehicleId);
-    if (!order)
+    if (x.orderId !== undefined && !order)
       add("unknown-reference", `Shipment ${x.id}: unknown order ${x.orderId}`);
+    // A shipment with no order is a transfer, and only a warehouse receives one.
+    if (x.orderId === undefined) {
+      requireKind(
+        x.destinationId,
+        ["warehouse"],
+        `Transfer ${x.id} destination`,
+      );
+    }
     if (!sku)
       add("unknown-reference", `Shipment ${x.id}: unknown SKU ${x.skuId}`);
     if (!vehicle)
@@ -227,10 +235,12 @@ export function validateNetwork(s: NetworkSnapshot): Violation[] {
       );
     }
 
-    shippedPerOrder.set(
-      x.orderId,
-      (shippedPerOrder.get(x.orderId) ?? 0) + x.quantity,
-    );
+    if (x.orderId !== undefined) {
+      shippedPerOrder.set(
+        x.orderId,
+        (shippedPerOrder.get(x.orderId) ?? 0) + x.quantity,
+      );
+    }
 
     // Planned and in-transit shipments both occupy their vehicle.
     if (sku && x.status !== "delivered") {

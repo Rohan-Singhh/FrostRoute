@@ -261,6 +261,18 @@ export const RejectionSchema = z
       "stock-short",
       "no-route",
       "invalid",
+      /** The receiving warehouse has no room for the load. */
+      "capacity",
+      /** The warehouse or vehicle cannot hold this storage class. */
+      "storage-class",
+      /** Outside a warehouse's receiving or dispatch hours. */
+      "closed-hours",
+      /** No free vehicle where the plan needs one. */
+      "no-vehicle",
+      /** The warehouse may not fulfil other sites' orders, or the units are not interchangeable. */
+      "not-substitutable",
+      /** The warehouse does not stock the SKU the order needs. */
+      "sku-mismatch",
     ]),
     message: z.string().min(1),
     /** For a closed road: the minute it reopens, for the page to show as a time. */
@@ -276,13 +288,26 @@ export const RerouteSchema = z
     /** The node the new route starts at: the next one the truck reaches, or where it holds. */
     fromNodeId: id,
     fromMinute: z.number().nonnegative(),
-    /** Road edges from fromNodeId to the shipment's destination. */
-    route: z.array(id).min(1).max(32),
+    /**
+     * Road edges from fromNodeId to the shipment's destination (or to
+     * destinationId when set). Empty when the truck is already there.
+     */
+    route: z.array(id).max(32),
+    /**
+     * Set when the plan diverts the load to a warehouse: the shipment ends
+     * there, no longer serves its order, and its units land as receiveAs.
+     */
+    destinationId: id.optional(),
+    receiveAs: z.enum(["available", "stored"]).optional(),
   })
   .strict();
 export type Reroute = z.infer<typeof RerouteSchema>;
 
-/** Units a plan moves between stock states at a warehouse. */
+/**
+ * Units a plan moves between stock states at a warehouse. A move from
+ * "in-transit" happens when the shipment carrying the units arrives; every
+ * other move happens when the plan is approved.
+ */
 export const StockMoveSchema = z
   .object({
     warehouseId: id,
@@ -321,6 +346,46 @@ export const OptionArrivalSchema = z
   .strict();
 export type OptionArrival = z.infer<typeof OptionArrivalSchema>;
 
+/**
+ * The two halves of a warehouse substitution, as times and places a
+ * dispatcher can check: the diverted load is unloaded and stored at one
+ * warehouse, and another warehouse sends equivalent units to the customer.
+ */
+export const SubstitutionSchema = z
+  .object({
+    storage: z
+      .object({
+        warehouseId: id,
+        shipmentId: id,
+        vehicleId: id,
+        units: z.number().int().positive(),
+        /** The truck reaches the warehouse. */
+        arriveMinute: z.number().int().nonnegative(),
+        /** Unloading starts: on arrival, or when receiving opens. */
+        unloadStartMinute: z.number().int().nonnegative(),
+        unloadMinutes: z.number().int().nonnegative(),
+        storedDays: z.number().int().positive(),
+        /** What happens to the stored units afterwards, in plain words. */
+        disposition: z.string().min(1),
+      })
+      .strict(),
+    supply: z
+      .object({
+        warehouseId: id,
+        /** Null when the warehouse has no free truck (the plan is then ruled out). */
+        vehicleId: id.nullable(),
+        units: z.number().int().positive(),
+        loadStartMinute: z.number().int().nonnegative(),
+        loadMinutes: z.number().int().nonnegative(),
+        departMinute: z.number().int().nonnegative(),
+        arriveMinute: z.number().int().nonnegative(),
+        route: z.array(id).min(1).max(32),
+      })
+      .strict(),
+  })
+  .strict();
+export type Substitution = z.infer<typeof SubstitutionSchema>;
+
 export const RecoveryOptionSchema = z
   .object({
     id: z.string().min(1),
@@ -347,6 +412,8 @@ export const RecoveryOptionSchema = z
     rejections: z.array(RejectionSchema),
     /** Things the dispatcher should know that do not rule the plan out. */
     warnings: z.array(z.string()),
+    /** For a warehouse substitution: where the load is stored and who supplies the order. */
+    substitution: SubstitutionSchema.optional(),
   })
   .strict();
 export type RecoveryOption = z.infer<typeof RecoveryOptionSchema>;
@@ -376,3 +443,102 @@ export const RecoveryComparisonSchema = z
   })
   .strict();
 export type RecoveryComparison = z.infer<typeof RecoveryComparisonSchema>;
+
+// ---- Warehouse operations -------------------------------------------------
+
+/** One operating figure, with where it came from (same bases as rates). */
+export const OpsFigureSchema = z
+  .object({
+    value: z.number().int().nonnegative(),
+    basis: RateBasisSchema.exclude(["unknown", "contract"]),
+    sources: z.array(RateSourceSchema),
+    note: z.string().min(1),
+  })
+  .strict()
+  .refine((f) => f.basis !== "sourced" || f.sources.length > 0, {
+    message: "a sourced figure names its sources",
+  });
+export type OpsFigure = z.infer<typeof OpsFigureSchema>;
+
+/**
+ * How warehouses handle a substitution: how long loads take to unload and
+ * load, how long a diverted load is stored, and what then happens to it.
+ * Opening hours are each warehouse's receiving window in the network.
+ */
+export const WarehouseOpsSchema = z
+  .object({
+    id: z.string().regex(/^[a-z][a-z0-9-]{0,40}$/),
+    title: z.string().min(1),
+    note: z.string().min(1),
+    /** Seconds to unload and receive one unit of a diverted load. */
+    unloadSecondsPerUnit: OpsFigureSchema,
+    /** Seconds to pick and load one unit for a replacement dispatch. */
+    loadSecondsPerUnit: OpsFigureSchema,
+    /** Days a diverted load is stored (charged per unit-day), at least one. */
+    storageDays: OpsFigureSchema.refine((f) => f.value >= 1, {
+      message: "a stored load is held for at least a day",
+    }),
+    /** What the storing warehouse does with the load afterwards. */
+    disposition: z
+      .object({
+        kind: z.enum(["use-locally", "return-to-origin"]),
+        text: z.string().min(1),
+      })
+      .strict(),
+  })
+  .strict();
+export type WarehouseOps = z.infer<typeof WarehouseOpsSchema>;
+
+// ---- Previewing a plan --------------------------------------------------
+
+const stockState = z
+  .object({
+    available: z.number().int().nonnegative(),
+    reserved: z.number().int().nonnegative(),
+    stored: z.number().int().nonnegative(),
+  })
+  .strict();
+
+/**
+ * What approving a plan would do, worked out on a copy of the run: stock at
+ * each warehouse now and at the end of the day, with and without the plan,
+ * and the deliveries the plan makes.
+ */
+export const PlanPreviewSchema = z
+  .object({
+    optionId: z.string().min(1),
+    minute: z.number().nonnegative(),
+    /** Simulation minute the "after" figures are taken at. */
+    untilMinute: z.number().int().nonnegative(),
+    stock: z.array(
+      z
+        .object({
+          warehouseId: id,
+          skuId: id,
+          now: stockState,
+          /** End of the day if nothing is approved. */
+          without: stockState,
+          /** End of the day with the plan. */
+          with: stockState,
+        })
+        .strict(),
+    ),
+    deliveries: z.array(
+      z
+        .object({
+          shipmentId: id,
+          orderId: id.optional(),
+          destinationId: id,
+          units: z.number().int().positive(),
+          minute: z.number().int().nonnegative(),
+          receiveAs: z.enum(["available", "stored", "customer"]),
+        })
+        .strict(),
+    ),
+    /** Units in the whole network, before and after: always equal. */
+    totalUnits: z
+      .object({ before: z.number().int(), after: z.number().int() })
+      .strict(),
+  })
+  .strict();
+export type PlanPreview = z.infer<typeof PlanPreviewSchema>;

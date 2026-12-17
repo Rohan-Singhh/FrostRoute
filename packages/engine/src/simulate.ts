@@ -85,7 +85,10 @@ function depart(s: NetworkSnapshot, x: Shipment) {
   }
 }
 
-/** Units reach the destination: a customer takes delivery, a warehouse adds them to stock. */
+/**
+ * Units reach the destination: a customer takes delivery, a warehouse adds
+ * them to stock (available, or stored for a diverted load).
+ */
 function arrive(s: NetworkSnapshot, x: Shipment, minute: number) {
   x.status = "delivered";
   x.deliveredMinute = minute;
@@ -93,19 +96,21 @@ function arrive(s: NetworkSnapshot, x: Shipment, minute: number) {
     (w) => w.locationId === x.destinationId,
   );
   if (isWarehouse) {
-    const row = s.stock.find(
+    const state = x.receiveAs ?? "available";
+    let row = s.stock.find(
       (r) => r.warehouseId === x.destinationId && r.skuId === x.skuId,
     );
-    if (row) row.available += x.quantity;
-    else {
-      s.stock.push({
+    if (!row) {
+      row = {
         warehouseId: x.destinationId,
         skuId: x.skuId,
-        available: x.quantity,
+        available: 0,
         reserved: 0,
         stored: 0,
-      });
+      };
+      s.stock.push(row);
     }
+    row[state] += x.quantity;
   }
   const vehicle = s.vehicles.find((v) => v.id === x.vehicleId);
   if (vehicle) {

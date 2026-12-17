@@ -100,13 +100,38 @@ export const OrderSchema = z
   });
 
 /**
- * A physical movement of units for an order. planned = reserved at the origin,
- * in-transit = on the vehicle, delivered = at the destination.
+ * A physical movement of units for an order, or a transfer between
+ * warehouses when it has no order (a diverted load). planned = reserved at
+ * the origin, in-transit = on the vehicle, delivered = at the destination.
  */
 export const ShipmentSchema = z
   .object({
     id,
-    orderId: id,
+    /** The order it delivers; absent for a transfer to a warehouse. */
+    orderId: id.optional(),
+    /** The order a diverted load was meant for, kept for the record. */
+    divertedFromOrderId: id.optional(),
+    /**
+     * At a warehouse destination, the stock state the units land in:
+     * available (the default) or stored, held for later disposition.
+     */
+    receiveAs: z.enum(["available", "stored"]).optional(),
+    /**
+     * The vehicle enters route[edgeIndex] no earlier than minute (an index
+     * equal to the route's length holds the arrival). Set when a plan changes
+     * a shipment's route from a node, so travel already done stays as it was.
+     */
+    notBefore: z
+      .array(
+        z
+          .object({
+            edgeIndex: z.number().int().nonnegative(),
+            minute: z.number().nonnegative(),
+          })
+          .strict(),
+      )
+      .max(8)
+      .optional(),
     skuId: id,
     quantity: positive,
     originId: id,
