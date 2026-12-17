@@ -15,6 +15,8 @@ export function RunControls(props: {
   minute: number;
   busy: boolean;
   onCommand: (command: Command) => void;
+  /** Reset sits with the technical details in the guided flow. */
+  showReset?: boolean;
 }) {
   const { run, minute, busy } = props;
   const ended = minute >= run.horizonMinute;
@@ -26,7 +28,7 @@ export function RunControls(props: {
       aria-label="Simulation controls"
     >
       <p
-        className="font-display min-w-[6.5rem] text-2xl font-bold tabular-nums"
+        className="font-display min-w-[5.5rem] text-xl font-bold tabular-nums"
         data-testid="sim-clock"
         data-minute={minute}
         title={`State saved at ${clockAt(Math.floor(run.settledMinute), run.clockStartLabel)} · version ${run.stateVersion}`}
@@ -60,14 +62,16 @@ export function RunControls(props: {
           </option>
         ))}
       </select>
-      <button
-        type="button"
-        className="min-h-10 cursor-pointer rounded-full border border-slate-300 bg-white px-3 text-sm disabled:opacity-50"
-        disabled={busy}
-        onClick={() => props.onCommand({ action: "reset" })}
-      >
-        Reset
-      </button>
+      {props.showReset !== false && (
+        <button
+          type="button"
+          className="min-h-10 cursor-pointer rounded-full border border-slate-300 bg-white px-3 text-sm disabled:opacity-50"
+          disabled={busy}
+          onClick={() => props.onCommand({ action: "reset" })}
+        >
+          Reset
+        </button>
+      )}
     </div>
   );
 }

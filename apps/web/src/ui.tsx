@@ -1,5 +1,4 @@
 import type { ReactNode } from "react";
-import type { Disruption } from "../../../packages/contracts/src/index";
 import type { OrderImpact } from "../../../packages/engine/src/index";
 import { hrefFor, type Route } from "./router";
 
@@ -120,24 +119,20 @@ export function Logo() {
   );
 }
 
-const NAV: { route: Route; label: string; needsRun: boolean }[] = [
-  { route: "overview", label: "Overview", needsRun: false },
-  { route: "scenario", label: "Fog", needsRun: true },
-  { route: "live", label: "Live", needsRun: true },
-  { route: "plans", label: "Plans", needsRun: true },
-  { route: "decisions", label: "Decisions", needsRun: true },
-];
+/** The five steps, in order. The bar shows where you are; it is not a menu. */
+export const STEPS = [
+  "Start",
+  "Choose the fog",
+  "See the situation",
+  "Choose a fix",
+  "Done",
+] as const;
 
-/** The bar on every screen: name, the screens, and the clock once a run is open. */
-export function TopBar(props: {
-  route: Route;
-  hasRun: boolean;
-  clock?: ReactNode;
-  status?: ReactNode;
-}) {
+/** The bar on every screen: the name, where you are in the five steps, and the clock. */
+export function TopBar(props: { step: number; clock?: ReactNode }) {
   return (
     <header className="border-b border-line bg-white">
-      <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-8">
+      <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-x-7 gap-y-3 px-4 py-3 sm:px-8">
         <a
           href={hrefFor("overview")}
           className="flex items-center gap-2.5 text-ink no-underline"
@@ -145,29 +140,76 @@ export function TopBar(props: {
           <Logo />
           <span className="font-display text-lg font-bold">FrostRoute</span>
         </a>
-        <nav aria-label="Screens" className="flex flex-wrap gap-0.5">
-          {NAV.filter((n) => props.hasRun || !n.needsRun).map((n) => (
-            <a
-              key={n.route}
-              href={hrefFor(n.route)}
-              aria-current={props.route === n.route ? "page" : undefined}
-              className={`rounded-full px-3 py-2 text-sm no-underline ${
-                props.route === n.route
-                  ? "bg-ink font-semibold text-white"
-                  : "text-slate-600 hover:bg-slate-100"
-              }`}
-              data-testid={`nav-${n.route}`}
+        <ol
+          className="order-3 flex w-full gap-2 sm:order-none sm:max-w-[560px] sm:flex-1"
+          aria-label={`Step ${props.step} of ${STEPS.length}: ${STEPS[props.step - 1]}`}
+          data-testid="steps"
+          data-step={props.step}
+        >
+          {STEPS.map((label, i) => (
+            <li
+              key={label}
+              className="min-w-0 flex-1"
+              aria-current={i === props.step - 1 ? "step" : undefined}
             >
-              {n.label}
-            </a>
+              <div
+                className={`h-1.5 rounded-full ${i < props.step ? "bg-ink" : "bg-line"}`}
+              />
+              <p
+                className={`mt-1.5 hidden truncate text-[11px] sm:block ${
+                  i === props.step - 1
+                    ? "font-bold text-ink"
+                    : "font-medium text-slate-500"
+                }`}
+              >
+                {label}
+              </p>
+            </li>
           ))}
-        </nav>
-        <div className="flex flex-wrap items-center gap-3">
-          {props.clock}
-          {props.status}
-        </div>
+        </ol>
+        <p className="text-xs font-semibold text-slate-600 sm:hidden">
+          Step {props.step} of {STEPS.length} · {STEPS[props.step - 1]}
+        </p>
+        <div className="flex items-center gap-3">{props.clock}</div>
       </div>
     </header>
+  );
+}
+
+/** The bar pinned to the bottom of the screen: what is chosen, and the one next step. */
+export function ActionBar(props: { children: ReactNode; testId?: string }) {
+  return (
+    <div
+      className="sticky bottom-0 z-20 border-t border-line bg-white/95 shadow-[0_-8px_24px_rgba(15,23,42,0.06)] backdrop-blur"
+      data-testid={props.testId ?? "action-bar"}
+    >
+      <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-8">
+        {props.children}
+      </div>
+    </div>
+  );
+}
+
+/** A big primary action, the same shape on every screen. */
+export const bigButton = (tone: "ink" | "red" | "green" = "ink") =>
+  `inline-flex min-h-13 cursor-pointer items-center justify-center gap-2 rounded-2xl px-7 text-base font-bold whitespace-nowrap text-white no-underline disabled:cursor-not-allowed disabled:opacity-50 ${
+    tone === "red"
+      ? "bg-rose-600 hover:bg-rose-700"
+      : tone === "green"
+        ? "bg-emerald-600 hover:bg-emerald-700"
+        : "bg-ink hover:bg-slate-800"
+  }`;
+
+/** One quiet fold at the bottom of a screen for everything a judge may want to check. */
+export function TechDetails(props: { children: ReactNode }) {
+  return (
+    <details className="mt-8" data-testid="technical-details">
+      <summary className="cursor-pointer text-sm text-slate-500">
+        Technical details for judges: data sources, receipts, request IDs,
+        ranking rules, event log
+      </summary>
+      <div className="mt-4 grid min-w-0 gap-4">{props.children}</div>
+    </details>
   );
 }
 
@@ -175,97 +217,57 @@ const pct = (minute: number, horizon: number) =>
   `${Math.max(0, Math.min(100, (minute / horizon) * 100))}%`;
 
 /**
- * The day as one bar: fog windows, the planned arrival, the deadline and the
- * new arrival of the order most at risk, and where the clock is now.
+ * Planned arrival, the deadline and the arrival now, on one line, scaled to
+ * the stretch of day between them so the gap reads at a glance.
  */
-export function DayTimeline(props: {
-  minute: number;
-  horizon: number;
+export function DeadlineLine(props: {
+  impact: OrderImpact;
   at: (minute: number) => string;
-  headline?: OrderImpact;
-  disruptions: Disruption[];
-  fogName: (zoneId: string) => string;
 }) {
-  const { horizon, at, headline: i } = props;
-  const late = i && i.revisedEta !== i.originalEta;
+  const i = props.impact;
+  const times = [i.originalEta, i.deadlineMinute, i.revisedEta];
+  const lo = Math.min(...times) - 60;
+  const hi = Math.max(...times) + 60;
+  const x = (m: number) => pct(m - lo, hi - lo);
+  const hhmm = (m: number) => props.at(m).replace(/ .*$/, "");
+  const late = i.minutesLate > 0;
   return (
-    <div
-      className="border-b border-line bg-white px-4 py-2.5 sm:px-8"
-      data-testid="day-timeline"
-    >
-      <div className="relative mx-auto h-8 max-w-[1376px]">
-        <div className="absolute inset-x-0 top-3 h-1.5 rounded-full bg-line" />
-        <div
-          className="absolute top-3 left-0 h-1.5 rounded-full bg-blue-600"
-          style={{ width: pct(props.minute, horizon) }}
-        />
-        {props.disruptions.map((d) => (
+    <div className="relative mt-5 h-16" data-testid="deadline-line">
+      <div className="absolute inset-x-0 top-6 h-2 rounded-full bg-rose-100" />
+      <div
+        className="absolute top-[18px] size-5 -translate-x-1/2 rounded-full border-4 border-blue-600 bg-white"
+        style={{ left: x(i.originalEta) }}
+      />
+      <p
+        className="absolute top-11 -translate-x-1/2 text-xs whitespace-nowrap text-blue-700"
+        style={{ left: x(i.originalEta) }}
+      >
+        planned {hhmm(i.originalEta)}
+      </p>
+      <div
+        className="absolute top-2 h-9 w-1 -translate-x-1/2 rounded bg-ink"
+        style={{ left: x(i.deadlineMinute) }}
+      />
+      <p
+        className="absolute -top-3 -translate-x-1/2 text-xs font-bold whitespace-nowrap"
+        style={{ left: x(i.deadlineMinute) }}
+      >
+        deadline {hhmm(i.deadlineMinute)}
+      </p>
+      {i.revisedEta !== i.originalEta && (
+        <>
           <div
-            key={d.id}
-            title={`${props.fogName(d.zoneId)}: ${at(d.startMinute)} to ${at(d.endMinute)}`}
-            className={`absolute top-2 h-3.5 rounded border ${
-              d.effect.type === "closure"
-                ? "border-rose-600 bg-rose-100/80"
-                : "border-amber-500 bg-amber-100/80"
-            }`}
-            style={{
-              left: pct(d.startMinute, horizon),
-              width: `calc(${pct(d.endMinute, horizon)} - ${pct(d.startMinute, horizon)})`,
-            }}
+            className={`absolute top-4 size-6 -translate-x-1/2 rounded-full ${late ? "bg-rose-600" : "bg-amber-500"}`}
+            style={{ left: x(i.revisedEta) }}
           />
-        ))}
-        {i && (
-          <>
-            <div
-              title={`Planned arrival ${at(i.originalEta)}`}
-              className="absolute top-1.5 size-4 -translate-x-1/2 rounded-full border-[3px] border-blue-600 bg-white"
-              style={{ left: pct(i.originalEta, horizon) }}
-            />
-            <div
-              title={`Deadline ${at(i.deadlineMinute)}`}
-              className="absolute top-0.5 bottom-0.5 w-[3px] -translate-x-1/2 bg-ink"
-              style={{ left: pct(i.deadlineMinute, horizon) }}
-            />
-            {late && (
-              <div
-                title={`Now arriving ${at(i.revisedEta)}`}
-                className={`absolute top-1.5 size-4 -translate-x-1/2 rounded-full ${
-                  i.minutesLate > 0 ? "bg-rose-600" : "bg-amber-500"
-                }`}
-                style={{ left: pct(i.revisedEta, horizon) }}
-              />
-            )}
-          </>
-        )}
-      </div>
-      <div className="mx-auto mt-0.5 flex max-w-[1376px] flex-wrap justify-between gap-x-4 text-[11px] text-slate-500">
-        <span>{at(0)}</span>
-        {props.disruptions.slice(0, 1).map((d) => (
-          <span key={d.id} className="text-rose-700">
-            Fog: {props.fogName(d.zoneId)}{" "}
-            {at(d.startMinute).replace(/ .*$/, "")}–{at(d.endMinute)}
-          </span>
-        ))}
-        {i && (
-          <span>
-            planned {at(i.originalEta).replace(/ .*$/, "")} ·{" "}
-            <b className="text-ink">
-              deadline {at(i.deadlineMinute).replace(/ .*$/, "")}
-            </b>
-            {late && (
-              <span
-                className={
-                  i.minutesLate > 0 ? "text-rose-700" : "text-amber-700"
-                }
-              >
-                {" "}
-                · now {at(i.revisedEta).replace(/ .*$/, "")}
-              </span>
-            )}
-          </span>
-        )}
-        <span>{at(horizon).replace(/ IST \(\+1d\)$/, " next day")}</span>
-      </div>
+          <p
+            className={`absolute top-11 -translate-x-1/2 text-xs font-bold whitespace-nowrap ${late ? "text-rose-700" : "text-amber-700"}`}
+            style={{ left: x(i.revisedEta) }}
+          >
+            now {hhmm(i.revisedEta)}
+          </p>
+        </>
+      )}
     </div>
   );
 }

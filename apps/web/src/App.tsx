@@ -30,7 +30,7 @@ import { NetworkPanel } from "./panels/NetworkPanel";
 import { EventLog } from "./panels/EventLog";
 import { FogPanel, type FogRequest } from "./panels/FogPanel";
 import {
-  PlanCompare,
+  PenaltyWhatIf,
   firstToShow,
   type CompetingTake,
   type DecisionState,
@@ -42,12 +42,25 @@ import { clockAt } from "./format";
 import { orderLines } from "./story";
 import { RunControls, type Command } from "./RunControls";
 import { sync, useLiveState, useWholeMinute, type Synced } from "./live";
-import { go, hrefFor, useRoute, type Route } from "./router";
-import { DayTimeline, TopBar } from "./ui";
+import { go, useRoute, type Route } from "./router";
+import { TechDetails, TopBar } from "./ui";
 import { Overview } from "./screens/Overview";
 import { Scenario } from "./screens/Scenario";
 import { Live } from "./screens/Live";
+import { Fix, conflictFor } from "./screens/Fix";
 import { Decisions } from "./screens/Decisions";
+import { RECOVERY_CONTEXT } from "./costs";
+import { shortId } from "./plans";
+import { HowCosts } from "./panels/RecoveryPanel";
+import { roadSourceLabel } from "./map/layers";
+
+const STEP: Record<Route, number> = {
+  overview: 1,
+  scenario: 2,
+  live: 3,
+  plans: 4,
+  decisions: 5,
+};
 
 // The map library is large; load it after the rest of the page.
 const RunMap = lazy(() => import("./map/RunMap"));
@@ -142,8 +155,6 @@ function RunWorkspace(props: {
   const atRisk = live.impacts
     .filter((i) => i.status === "threatened")
     .map((i) => i.orderId);
-  const fogName = (id: string) =>
-    live.snapshot.fogZones.find((z) => z.id === id)?.name ?? id;
 
   /** Shows a proposal opened on its first plan to show, so the map previews it. */
   function show(proposal: PlanProposal, orderId?: string) {
@@ -198,6 +209,8 @@ function RunWorkspace(props: {
       };
       setRefused((list) => [...list, attempt]);
       if (r.fresh) show(r.fresh, option?.orderIds[0]);
+      // The refusal is shown at the top of the options: bring it into view.
+      window.scrollTo({ top: 0, behavior: "smooth" });
       setDecision({
         busy: false,
         approved: null,
@@ -251,31 +264,65 @@ function RunWorkspace(props: {
     />
   );
 
+  // The steps go in order: no plans before something is at risk, no "done"
+  // before a plan is approved or the day's deliveries are in.
+  const allDelivered =
+    live.impacts.length > 0 && live.impacts.every((i) => i.delivered);
+  const plansAllowed =
+    atRisk.length > 0 ||
+    plans.proposal !== null ||
+    plans.busy ||
+    decision.refused !== null;
+  const doneAllowed = run.receipts.length > 0 || allDelivered;
+  const shown: Route =
+    route === "plans" && !plansAllowed
+      ? "live"
+      : route === "decisions" && !doneAllowed
+        ? "live"
+        : route;
+  useEffect(() => {
+    if (shown !== route) go(shown);
+  }, [shown, route]);
+
+  const runInfo = (
+    <div className="rounded-2xl border border-line bg-white p-5 text-sm text-slate-600">
+      <p className="font-semibold text-ink">About this run</p>
+      <p className="mt-1">
+        {run.provenance} {live.snapshot.roads.source}
+      </p>
+      <p className="mt-2">
+        Run <code data-testid="run-id">{run.runId}</code> · expires{" "}
+        {new Date(run.expiresAt).toLocaleString()} · state version{" "}
+        {run.stateVersion} · <HealthChip />
+      </p>
+      <p className="mt-1">{roadSourceLabel(live.snapshot)}</p>
+      <button
+        type="button"
+        className="mt-3 min-h-10 cursor-pointer rounded-xl border border-slate-300 px-4"
+        disabled={props.busy}
+        onClick={() => props.onCommand({ action: "reset" })}
+      >
+        Reset the day to 05:00
+      </button>
+    </div>
+  );
+
   return (
     <>
       <TopBar
-        route={route}
-        hasRun
+        step={STEP[shown]}
         clock={
-          <RunControls
-            run={run}
-            minute={minute}
-            busy={props.busy}
-            onCommand={props.onCommand}
-          />
+          shown === "overview" || shown === "scenario" ? undefined : (
+            <RunControls
+              run={run}
+              minute={minute}
+              busy={props.busy}
+              onCommand={props.onCommand}
+              showReset={false}
+            />
+          )
         }
-        status={<HealthChip />}
       />
-      {(route === "live" || route === "plans") && (
-        <DayTimeline
-          minute={minute}
-          horizon={run.horizonMinute}
-          at={at}
-          headline={lines[0]?.impact}
-          disruptions={live.snapshot.disruptions}
-          fogName={fogName}
-        />
-      )}
       {props.notice && (
         <p
           role="alert"
@@ -285,93 +332,191 @@ function RunWorkspace(props: {
         </p>
       )}
 
-      {route === "scenario" && (
+      {shown === "overview" && (
+        <Overview
+          hasRun
+          busy={props.busy}
+          onStart={props.onNewRun}
+          onContinue={() =>
+            go(
+              run.receipts.length
+                ? "decisions"
+                : live.snapshot.disruptions.length || minute > 0
+                  ? "live"
+                  : "scenario",
+            )
+          }
+        />
+      )}
+
+      {shown === "scenario" && (
         <Scenario
           run={run}
           live={live.snapshot}
           minute={minute}
           busy={props.busy}
           onStart={props.onStartDay}
+          onBack={() => go("overview")}
         />
       )}
 
-      {route === "live" && (
+      {shown === "live" && (
         <Live
           run={run}
           live={live.snapshot}
           impacts={live.impacts}
-          inventory={live.inventory}
           minute={minute}
+          busy={props.busy}
           plansBusy={plans.busy}
           onOpenPlans={() => {
             go("plans");
-            void compare(plans.proposal?.penalties ?? []);
+            void compare([]);
           }}
-          map={map("h-[440px] sm:h-[520px]", false)}
-          eventLog={
-            <EventLog run={run} live={live.snapshot} pending={live.pending} />
-          }
-          fogPanel={
-            <div className="rounded-2xl border border-line bg-white p-5">
-              <FogPanel
+          onSpeedUp={() => props.onCommand({ action: "speed", speed: 60 })}
+          onAddFog={() => go("scenario")}
+          onDone={() => go("decisions")}
+          map={map("h-[440px] sm:h-[560px]", false)}
+          tech={
+            <>
+              <EventLog run={run} live={live.snapshot} pending={live.pending} />
+              <div className="rounded-2xl border border-line bg-white p-5">
+                <FogPanel
+                  run={run}
+                  live={live.snapshot}
+                  minute={minute}
+                  busy={props.busy}
+                  onFog={props.onFog}
+                />
+              </div>
+              <NetworkPanel
                 run={run}
-                live={live.snapshot}
+                snapshot={live.snapshot}
+                inventory={live.inventory}
+                impacts={live.impacts}
                 minute={minute}
-                busy={props.busy}
-                onFog={props.onFog}
               />
-            </div>
-          }
-          details={
-            <NetworkPanel
-              run={run}
-              snapshot={live.snapshot}
-              inventory={live.inventory}
-              impacts={live.impacts}
-              minute={minute}
-            />
+              {runInfo}
+            </>
           }
         />
       )}
 
-      {route === "plans" && (
-        <main className="mx-auto max-w-[1440px] px-4 py-6 sm:px-8">
-          <PlanCompare
-            s={live.snapshot}
-            stateVersion={run.stateVersion}
-            minute={minute}
-            atRisk={atRisk}
-            state={plans}
-            selected={selected}
-            onSelect={setSelected}
-            onCompare={(penalties) => void compare(penalties)}
-            what={what}
-            at={at}
-            decision={decision}
-            runBusy={props.busy}
-            onApprove={(optionId, accepted) => void approve(optionId, accepted)}
-            onCompetingOrder={(take) => void props.onCompetingOrder(take)}
-            map={map("h-[340px]", true)}
-            decisionsHref={hrefFor("decisions")}
-          />
-        </main>
+      {shown === "plans" && (
+        <Fix
+          s={live.snapshot}
+          clockStartLabel={run.clockStartLabel}
+          stateVersion={run.stateVersion}
+          minute={minute}
+          state={plans}
+          selected={selected}
+          onSelect={setSelected}
+          onCompare={(penalties) => void compare(penalties)}
+          decision={decision}
+          runBusy={props.busy}
+          onApprove={(optionId, accepted) => void approve(optionId, accepted)}
+          onCompetingOrder={(take) => void props.onCompetingOrder(take)}
+          onBack={() => go("live")}
+          map={map("h-[420px] sm:h-[600px]", true)}
+          tech={(option) => {
+            const take = conflictFor(option);
+            const p = plans.proposal;
+            const place = (id: string) =>
+              live.snapshot.locations.find((l) => l.id === id)?.name ?? id;
+            return (
+              <TechDetails>
+                {take && (
+                  <div className="rounded-2xl border border-line bg-white p-5 text-sm">
+                    <p className="font-semibold">Safety check demo</p>
+                    <p className="mt-1 text-slate-600">
+                      <span className="mr-1 rounded bg-amber-100 px-1.5 py-0.5 font-medium text-amber-800">
+                        Simulated
+                      </span>
+                      Another customer books {take.units} units at{" "}
+                      {place(take.warehouseId)} first, as if a second dispatcher
+                      got there before you. Then approve: the app checks again,
+                      refuses the old option and shows fresh ones.
+                    </p>
+                    <button
+                      type="button"
+                      className="mt-3 min-h-10 cursor-pointer rounded-xl border border-slate-300 px-4 disabled:opacity-50"
+                      disabled={props.busy}
+                      onClick={() => void props.onCompetingOrder(take)}
+                      data-testid="competing-order"
+                    >
+                      Another order takes {take.units} units at{" "}
+                      {place(take.warehouseId)}
+                    </button>
+                  </div>
+                )}
+                {p && p.orders.length > 0 && (
+                  <div className="rounded-2xl border border-line bg-white p-5">
+                    <PenaltyWhatIf
+                      key={p.planId}
+                      s={live.snapshot}
+                      orderIds={p.orders.map((o) => o.comparison.orderId)}
+                      current={p.penalties}
+                      busy={plans.busy}
+                      what={what}
+                      onCompare={(penalties) => void compare(penalties)}
+                    />
+                  </div>
+                )}
+                {p && (
+                  <div
+                    className="rounded-2xl border border-line bg-white p-5 text-sm text-slate-600"
+                    data-testid="plan-meta"
+                  >
+                    <p className="font-semibold text-ink">
+                      How the options are ranked
+                    </p>
+                    <p className="mt-1">
+                      Every kind of plan is worked out on the server from the
+                      same copy of the run: waiting, other roads, another
+                      warehouse, a passing truck and a split order. Plans that
+                      break a hard rule are ruled out with their reasons. The
+                      rest are ranked by priority orders left undelivered, then
+                      extra cost, then lateness, then a fixed ID, so the same
+                      input always gives the same order. The option shown first
+                      is the earliest that keeps every deadline, when there is
+                      one; &quot;Lowest cost&quot; marks the engine&apos;s
+                      top-ranked plan.
+                    </p>
+                    <p className="mt-2 [overflow-wrap:anywhere]">
+                      Plan set <code>{shortId(p.planId)}</code> · worked out at{" "}
+                      {at(p.minute)} from state version {p.stateVersion} ·{" "}
+                      {p.evaluated} evaluated · valid until{" "}
+                      {new Date(p.expiresAt).toLocaleTimeString()} · request{" "}
+                      <code>{p.requestId}</code>
+                    </p>
+                  </div>
+                )}
+                <div className="rounded-2xl border border-line bg-white p-5">
+                  <HowCosts card={RECOVERY_CONTEXT.rates} s={live.snapshot} />
+                </div>
+              </TechDetails>
+            );
+          }}
+        />
       )}
 
-      {route === "decisions" && (
-        <Decisions run={run} live={live.snapshot} what={what} log={log} />
+      {shown === "decisions" && (
+        <Decisions
+          run={run}
+          live={live.snapshot}
+          impacts={live.impacts}
+          minute={minute}
+          busy={props.busy}
+          onWatch={() => go("live")}
+          onStartOver={props.onNewRun}
+          log={
+            <>
+              {log}
+              <EventLog run={run} live={live.snapshot} pending={live.pending} />
+              {runInfo}
+            </>
+          }
+        />
       )}
-
-      {route === "overview" && (
-        <Overview hasRun busy={props.busy} onStart={props.onNewRun} />
-      )}
-
-      <footer className="mx-auto max-w-[1440px] px-4 pt-6 pb-10 text-xs text-slate-500 sm:px-8">
-        <span className="mr-1 rounded bg-amber-100 px-1.5 py-0.5 font-medium text-amber-800">
-          Simulated
-        </span>
-        {run.provenance} Run <code data-testid="run-id">{run.runId}</code> ·
-        expires {new Date(run.expiresAt).toLocaleString()}
-      </footer>
     </>
   );
 }
@@ -580,7 +725,7 @@ export default function App() {
 
   return (
     <>
-      <TopBar route="overview" hasRun={false} status={<HealthChip />} />
+      <TopBar step={1} />
       {state.kind === "loading" ? (
         <p className="mx-auto max-w-[1240px] px-8 py-10 text-slate-500">
           Opening your run…

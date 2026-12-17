@@ -23,10 +23,9 @@ import {
 } from "../../../../packages/engine/src/index";
 import { clockAt } from "../format";
 import { minuteNow, type Synced } from "../live";
-import { placeDetails, truckRole } from "../places";
+import { placeDetails, truckDetails } from "../places";
 import {
   ROAD_COLOURS,
-  roadSourceLabel,
   fogKey,
   fogRoadFeatures,
   fogZoneFeatures,
@@ -83,6 +82,10 @@ export default function RunMap({
   height?: string;
 }) {
   const [selected, setSelected] = useState<string | null>(null);
+  // The truck whose card is open: on hover, or pinned by a click or tap.
+  const [truck, setTruck] = useState<{ id: string; pinned: boolean } | null>(
+    null,
+  );
   const at = (m: number) => clockAt(m, synced.run.clockStartLabel);
   const container = useRef<HTMLDivElement>(null);
   const map = useRef<MapLibreMap | null>(null);
@@ -156,7 +159,10 @@ export default function RunMap({
       });
 
       // A click on the map itself, not on a place, closes the details card.
-      m.on("click", () => setSelected(null));
+      m.on("click", () => {
+        setSelected(null);
+        setTruck(null);
+      });
       m.on("load", () => {
         if (disposed) return;
         const first = latest.current.run.snapshot;
@@ -343,6 +349,7 @@ export default function RunMap({
           el.style.cursor = "pointer";
           const open = (e: Event) => {
             e.stopPropagation();
+            setTruck(null);
             setSelected(loc.id);
           };
           el.addEventListener("click", open);
@@ -354,12 +361,29 @@ export default function RunMap({
             .addTo(m);
         }
         for (const v of s.vehicles) {
-          const el = document.createElement("div");
+          const el = document.createElement("button");
+          el.type = "button";
           el.className =
-            "flex h-7 w-7 items-center justify-center rounded-full border-2 border-white bg-sky-600 text-[10px] font-bold text-white shadow-lg";
-          el.textContent = v.id.replace("TRK-", "T");
-          el.title = v.name;
+            "flex h-7 cursor-pointer items-center gap-1 rounded-full border-2 border-white bg-blue-600 px-2 text-xs font-extrabold text-white shadow-lg";
+          // A truck glyph and its number; both are fixed strings, never user input.
+          el.innerHTML =
+            '<svg width="18" height="13" viewBox="0 0 20 14" aria-hidden="true"><path d="M1 1h11v9H1zM12 4h4.5l3 3v3H12z" fill="#fff"></path><circle cx="5" cy="11.5" r="2" fill="#fff"></circle><circle cx="16" cy="11.5" r="2" fill="#fff"></circle></svg>' +
+            `<span>${v.id.replace(/\D+/g, "")}</span>`;
+          el.setAttribute("aria-label", `${v.name}: show its load`);
           el.dataset.vehicle = v.id;
+          el.addEventListener("mouseenter", () =>
+            setTruck((t) => (t?.pinned ? t : { id: v.id, pinned: false })),
+          );
+          el.addEventListener("mouseleave", () =>
+            setTruck((t) => (t?.pinned ? t : null)),
+          );
+          el.addEventListener("click", (e) => {
+            e.stopPropagation();
+            setSelected(null);
+            setTruck((t) =>
+              t?.id === v.id && t.pinned ? null : { id: v.id, pinned: true },
+            );
+          });
           trucks.set(
             v.id,
             new Marker({ element: el }).setLngLat([0, 0]).addTo(m),
@@ -381,8 +405,10 @@ export default function RunMap({
                 : p.stranded
                   ? "stranded"
                   : "normal";
-              el.classList.toggle("bg-sky-600", !waiting);
+              const moving = !waiting && p.shipmentId !== null;
               el.classList.toggle("bg-amber-500", waiting);
+              el.classList.toggle("bg-blue-600", moving);
+              el.classList.toggle("bg-slate-500", !waiting && !moving);
             }
           }
           frame = requestAnimationFrame(draw);
@@ -436,27 +462,88 @@ export default function RunMap({
 
   // Live: the card re-renders as trucks leave, arrive and stock moves.
   const details = selected ? placeDetails(live, impacts, selected, at) : null;
-
-  // Each truck marker's tooltip says what it is doing now.
-  const roles = live.vehicles
-    .map((v) => `${v.id}=${v.name}: ${truckRole(live, v.id, at)}`)
-    .join("|");
-  useEffect(() => {
-    for (const entry of roles.split("|")) {
-      const [id, title] = entry.split(/=(.*)/s) as [string, string];
-      const el = container.current?.querySelector<HTMLElement>(
-        `[data-vehicle="${id}"]`,
-      );
-      if (el) el.title = title;
-    }
-  }, [roles, status]);
+  const truckCard = truck
+    ? truckDetails(live, impacts, truck.id, minute, at)
+    : null;
 
   return (
     <section className="overflow-hidden rounded-2xl border border-line bg-white">
       {/* Sized with h-full, not absolute inset-0: MapLibre's CSS sets position: relative on its container. */}
       <div className={`relative ${height}`}>
         <div ref={container} className="h-full w-full" data-testid="map" />
-        {details && (
+        {truckCard && (
+          <div
+            className="absolute top-3 left-3 z-10 w-72 max-w-[calc(100%-1.5rem)] rounded-2xl border border-line bg-white p-4 text-sm shadow-xl"
+            data-testid="truck-card"
+            role="dialog"
+            aria-label={truckCard.name}
+          >
+            <div className="flex items-start justify-between gap-2">
+              <p className="text-base font-bold">{truckCard.name}</p>
+              <span className="flex items-center gap-1">
+                <span
+                  className={`rounded-full px-2 py-0.5 text-xs font-semibold ${
+                    truckCard.tone === "warn"
+                      ? "bg-amber-100 text-amber-800"
+                      : truckCard.tone === "info"
+                        ? "bg-blue-100 text-blue-800"
+                        : truckCard.tone === "ok"
+                          ? "bg-emerald-100 text-emerald-800"
+                          : "bg-slate-100 text-slate-700"
+                  }`}
+                >
+                  {truckCard.state}
+                </span>
+                {truck?.pinned && (
+                  <button
+                    className="cursor-pointer rounded px-1.5 text-slate-500 hover:bg-slate-100"
+                    aria-label="Close"
+                    onClick={() => setTruck(null)}
+                  >
+                    ×
+                  </button>
+                )}
+              </span>
+            </div>
+            {truckCard.note && (
+              <p className="mt-1 text-slate-600">{truckCard.note}</p>
+            )}
+            <ul className="mt-2 space-y-1">
+              {truckCard.loads.length ? (
+                truckCard.loads.map((l) => <li key={l}>{l}</li>)
+              ) : (
+                <li className="text-slate-600">Empty</li>
+              )}
+            </ul>
+            {[
+              [
+                "Load",
+                truckCard.grams,
+                truckCard.capacityGrams,
+                (n: number) => `${(n / 1000).toLocaleString("en-IN")} kg`,
+              ] as const,
+              [
+                "Space",
+                truckCard.litres,
+                truckCard.capacityLitres,
+                (n: number) => `${n.toLocaleString("en-IN")} L`,
+              ] as const,
+            ].map(([label, used, cap, fmt]) => (
+              <div key={label} className="mt-2">
+                <p className="text-xs text-slate-500">
+                  {label} {fmt(used)} of {fmt(cap)}
+                </p>
+                <div className="mt-1 h-1.5 rounded-full bg-slate-100">
+                  <div
+                    className="h-1.5 rounded-full bg-amber-500"
+                    style={{ width: `${Math.min(100, (used / cap) * 100)}%` }}
+                  />
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+        {details && !truckCard && (
           <div
             className="absolute top-3 left-3 z-10 w-72 max-w-[calc(100%-1.5rem)] rounded-xl bg-white/95 p-3 text-sm shadow-lg"
             data-testid="place-card"
@@ -497,57 +584,27 @@ export default function RunMap({
             "This browser cannot draw the map (WebGL is off). The tables below show the same state."}
         </p>
       )}
-      <div className="flex flex-wrap gap-4 px-4 py-2 text-xs text-slate-600">
+      <div className="flex flex-wrap gap-x-4 gap-y-1 px-4 py-2 text-xs text-slate-600">
         <span>
-          <span className="mr-1 inline-block h-1 w-5 bg-slate-800 align-middle" />
-          Expressway
-        </span>
-        <span>
-          <span className="mr-1 inline-block h-1 w-5 bg-slate-600 align-middle" />
-          National highway
-        </span>
-        <span>
-          <span className="mr-1 inline-block h-1 w-5 border-t-2 border-dashed border-slate-400 align-middle" />
-          State road
-        </span>
-        <span>
-          <span className="mr-1 inline-block h-1 w-5 bg-sky-600 align-middle" />
-          Moving shipment
-        </span>
-        <span>
-          <span className="mr-1 inline-block h-1 w-5 bg-purple-500 align-middle" />
-          Planned shipment
+          <span className="mr-1 inline-block h-1 w-5 bg-blue-600 align-middle" />
+          Truck route
         </span>
         {preview && (
           <span data-testid="preview-legend">
             <span className="mr-1 inline-block h-1.5 w-5 bg-emerald-600 align-middle" />
-            Previewed plan, not approved
-            {preview.option.changes.reroutes.length > 0 && (
-              <>
-                {" "}
-                <span className="mr-1 ml-2 inline-block h-1 w-5 border-t-2 border-dashed border-red-600 align-middle" />
-                Roads it would leave
-              </>
-            )}
+            New route if you approve
           </span>
         )}
         <span>
-          <span className="mr-1 inline-block h-2 w-5 bg-amber-600/50 align-middle" />
-          Fog, slowed
-        </span>
-        <span>
           <span className="mr-1 inline-block h-2 w-5 bg-red-600/50 align-middle" />
-          Fog, closed
+          Road closed by fog
         </span>
         <span>
-          <span className="mr-1 inline-block h-3 w-3 rounded-full bg-amber-500 align-middle" />
-          Truck holding or stranded
+          <span className="mr-1 inline-block h-2 w-5 bg-amber-600/50 align-middle" />
+          Thick fog
         </span>
-        <span className="text-slate-500">
-          Click a place for its stock and orders.
-        </span>
-        <span className="ml-auto" data-testid="road-source">
-          {roadSourceLabel(synced.run.snapshot)}
+        <span className="ml-auto text-slate-500">
+          Hover or tap a truck or a place for details
         </span>
       </div>
     </section>

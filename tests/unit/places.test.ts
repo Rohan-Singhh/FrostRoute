@@ -1,15 +1,47 @@
 import { describe, expect, it } from "vitest";
 import type { NetworkSnapshot } from "../../packages/contracts/src/index";
-import { advanceTo, orderImpacts } from "../../packages/engine/src/index";
+import {
+  advanceTo,
+  edgesInZone,
+  orderImpacts,
+} from "../../packages/engine/src/index";
 import { loadFixture } from "../../apps/api/src/fixtures";
 import { clockAt } from "../../apps/web/src/format";
-import { placeDetails, truckRole } from "../../apps/web/src/places";
+import {
+  placeDetails,
+  truckDetails,
+  truckRole,
+} from "../../apps/web/src/places";
 
 const corridor = (): NetworkSnapshot =>
   structuredClone(loadFixture("winter-corridor")!.snapshot);
 const at = (m: number) => clockAt(m, "05:00 IST");
 const details = (s: NetworkSnapshot, id: string) =>
   placeDetails(s, orderImpacts(s), id, at)!;
+function withFog(
+  s: NetworkSnapshot,
+  zoneId: string,
+  start: number,
+  end: number,
+): NetworkSnapshot {
+  const zone = s.fogZones.find((z) => z.id === zoneId)!;
+  return {
+    ...s,
+    disruptions: [
+      {
+        id: "00000000-0000-4000-8000-000000000001",
+        kind: "fog",
+        zoneId,
+        edgeIds: edgesInZone(s, zone),
+        injectedMinute: start,
+        startMinute: start,
+        endMinute: end,
+        effect: { type: "closure" },
+        requestDigest: "0".repeat(64),
+      },
+    ],
+  };
+}
 const stock = (s: NetworkSnapshot, wh: string) =>
   s.stock.find((r) => r.warehouseId === wh)!;
 
@@ -67,5 +99,32 @@ describe("place details", () => {
 
   it("returns null for an unknown place", () => {
     expect(placeDetails(corridor(), [], "NOPE", at)).toBeNull();
+  });
+});
+
+describe("truck details", () => {
+  it("says what a truck carries, where to, and how full it is", () => {
+    const s = corridor();
+    const t = truckDetails(s, orderImpacts(s), "TRK-1", 0, at)!;
+    expect(t.state).toBe("on the road");
+    expect(t.loads[0]).toMatch(
+      /^Carrying 100 thermal blankets to Lucknow city hospital, arriving /,
+    );
+    // 100 cartons at 12 kg and 60 L each.
+    expect([t.grams, t.capacityGrams]).toEqual([1_200_000, 9_000_000]);
+    expect([t.litres, t.capacityLitres]).toEqual([6_000, 30_000]);
+  });
+
+  it("calls a truck with no job free, and one held by fog stuck", () => {
+    const s = corridor();
+    expect(truckDetails(s, orderImpacts(s), "TRK-2", 0, at)).toMatchObject({
+      state: "free at Kanpur DC",
+      loads: [],
+      grams: 0,
+    });
+    const fogged = withFog(s, "FOG-AGE", 0, 360);
+    const t = truckDetails(fogged, orderImpacts(fogged), "TRK-1", 300, at)!;
+    expect(t.state).toBe("stuck at Agra warehouse");
+    expect(t.note).toMatch(/^Waiting for the road to open at 11:00/);
   });
 });

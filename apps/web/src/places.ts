@@ -1,5 +1,9 @@
 import type { NetworkSnapshot } from "../../../packages/contracts/src/index";
-import type { OrderImpact } from "../../../packages/engine/src/index";
+import {
+  routeTimeline,
+  vehiclePositions,
+  type OrderImpact,
+} from "../../../packages/engine/src/index";
 
 /**
  * Plain-language facts about places and trucks, read from the live state:
@@ -124,4 +128,93 @@ export function truckRole(
   return done
     ? `delivered, now parked at ${name(v.locationId)}`
     : `parked at ${name(v.locationId)} with no job: a spare truck`;
+}
+
+/** What a truck's hover card shows: state, load, destination, arrival. */
+export interface TruckDetails {
+  name: string;
+  /** "stuck at Agra warehouse", "on the road", "free at Kanpur DC" */
+  state: string;
+  tone: "warn" | "info" | "muted" | "ok";
+  /** One line under the state: why, or until when. */
+  note: string | null;
+  /** Plain lines about each load on board or waiting to be loaded. */
+  loads: string[];
+  grams: number;
+  capacityGrams: number;
+  litres: number;
+  capacityLitres: number;
+}
+
+export function truckDetails(
+  s: NetworkSnapshot,
+  impacts: OrderImpact[],
+  vehicleId: string,
+  minute: number,
+  at: (minute: number) => string,
+): TruckDetails | null {
+  const v = s.vehicles.find((x) => x.id === vehicleId);
+  if (!v) return null;
+  const name = (id: string) =>
+    s.locations.find((l) => l.id === id)?.name ??
+    s.roads.junctions.find((j) => j.id === id)?.name ??
+    id;
+  const item = (skuId: string) =>
+    (s.skus.find((k) => k.id === skuId)?.name ?? skuId)
+      .split(/[,(]/)[0]!
+      .trim()
+      .toLowerCase();
+  const p = vehiclePositions(s, minute).get(v.id);
+  const aboard = s.shipments.filter(
+    (x) => x.vehicleId === v.id && x.status !== "delivered",
+  );
+  let grams = 0;
+  let litres = 0;
+  const loads = aboard.map((x) => {
+    const sku = s.skus.find((k) => k.id === x.skuId);
+    grams += x.quantity * (sku?.unitWeightGrams ?? 0);
+    litres += x.quantity * (sku?.unitVolumeLitres ?? 0);
+    const eta = routeTimeline(s, x).arriveMinute;
+    const impact = impacts.find((i) => i.orderId === x.orderId);
+    const late =
+      impact && impact.minutesLate > 0
+        ? `, ${impact.minutesLate} min late`
+        : "";
+    return x.status === "planned"
+      ? `Will carry ${x.quantity} ${item(x.skuId)} to ${name(x.destinationId)}, leaving ${at(x.departMinute)}`
+      : `Carrying ${x.quantity} ${item(x.skuId)} to ${name(x.destinationId)}, arriving ${at(eta)}${late}`;
+  });
+  let state: string;
+  let tone: TruckDetails["tone"];
+  let note: string | null = null;
+  if (p?.hold) {
+    state = `stuck at ${name(p.hold.nodeId)}`;
+    tone = "warn";
+    note = `Waiting for the road to open at ${at(Math.ceil(p.hold.endMinute))}`;
+  } else if (p?.stranded) {
+    state = "stuck on the road";
+    tone = "warn";
+    note = "Its road closed while it was driving; it moves on when it reopens.";
+  } else if (p?.shipmentId || aboard.some((x) => x.status === "in-transit")) {
+    state = "on the road";
+    tone = "info";
+  } else if (aboard.length) {
+    state = `waiting at ${name(p?.atNode ?? v.locationId)}`;
+    tone = "muted";
+  } else {
+    state = `free at ${name(p?.atNode ?? v.locationId)}`;
+    tone = "ok";
+    note = "No job right now: it can be sent to help.";
+  }
+  return {
+    name: v.name,
+    state,
+    tone,
+    note,
+    loads,
+    grams,
+    capacityGrams: v.capacityGrams,
+    litres,
+    capacityLitres: v.capacityLitres,
+  };
 }

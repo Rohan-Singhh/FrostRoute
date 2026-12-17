@@ -17,9 +17,18 @@ export function routeFrom(hash: string): Route {
 export const hrefFor = (route: Route) =>
   route === "overview" ? "#/" : `#/${route}`;
 
+const ROUTE_EVENT = "frostroute:route";
+
+/**
+ * Moves to a screen. The new route is announced at once, not on the later
+ * hashchange, so it lands in the same render as the state change that caused
+ * it (an approval, say) and the screen guards never see the old route with
+ * the new state.
+ */
 export function go(route: Route) {
   if (routeFrom(window.location.hash) !== route) {
     window.location.hash = hrefFor(route);
+    window.dispatchEvent(new Event(ROUTE_EVENT));
   }
   window.scrollTo({ top: 0 });
 }
@@ -29,7 +38,11 @@ export function useRoute(): Route {
   useEffect(() => {
     const on = () => setRoute(routeFrom(window.location.hash));
     window.addEventListener("hashchange", on);
-    return () => window.removeEventListener("hashchange", on);
+    window.addEventListener(ROUTE_EVENT, on);
+    return () => {
+      window.removeEventListener("hashchange", on);
+      window.removeEventListener(ROUTE_EVENT, on);
+    };
   }, []);
   return route;
 }

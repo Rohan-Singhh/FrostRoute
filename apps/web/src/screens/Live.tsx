@@ -1,269 +1,292 @@
 import type { ReactNode } from "react";
 import type {
-  InventorySummary,
   NetworkSnapshot,
   RunView,
 } from "../../../../packages/contracts/src/index";
 import type { OrderImpact } from "../../../../packages/engine/src/index";
 import { duration } from "../costs";
 import { clockAt } from "../format";
-import { truckRole } from "../places";
-import { orderLines, situation } from "../story";
-import { Badge, Button, Card, Label, LinkButton } from "../ui";
+import { truckDetails } from "../places";
+import { orderLines } from "../story";
+import { ActionBar, Badge, DeadlineLine, TechDetails, bigButton } from "../ui";
 
-const TRUCK_COLOUR = ["bg-amber-500", "bg-slate-500", "bg-blue-600"];
+const TRUCK_COLOUR = {
+  warn: "bg-amber-500",
+  info: "bg-blue-600",
+  muted: "bg-slate-500",
+  ok: "bg-slate-500",
+};
 
-/** Where the arrival times come from, beside the numbers they explain. */
-function EstimateNote({ s }: { s: NetworkSnapshot }) {
-  const speeds = s.roads.speedsKmh;
+export function TruckChip(props: { n: string; colour: string }) {
   return (
-    <details className="text-xs text-slate-600" data-testid="estimate-note">
-      <summary className="cursor-pointer text-slate-500 underline decoration-dotted">
-        Arrival times are estimates · how?
-      </summary>
-      <p className="mt-1">
-        {s.roads.source}
-        {speeds &&
-          ` Assumed speeds: expressway ${speeds.expressway} km/h, national highway ${speeds.highway}, state road ${speeds.state}, town and city streets ${speeds.city}.`}{" "}
-        Fog is simulated, not weather data.
-      </p>
-    </details>
-  );
-}
-
-/** A closed-by-default section for detail a first-time visitor can skip. */
-export function Fold(props: {
-  title: string;
-  testId: string;
-  children: ReactNode;
-}) {
-  return (
-    <details className="group" data-testid={props.testId}>
-      <summary className="cursor-pointer rounded-2xl border border-line bg-white px-5 py-3.5 text-sm font-semibold select-none">
-        {props.title}
-      </summary>
-      <div className="mt-3 grid min-w-0 gap-4">{props.children}</div>
-    </details>
+    <span
+      className={`inline-flex h-7 flex-none items-center gap-1 rounded-full px-2 text-xs font-extrabold text-white ${props.colour}`}
+    >
+      <svg width="16" height="12" viewBox="0 0 20 14" aria-hidden="true">
+        <path d="M1 1h11v9H1zM12 4h4.5l3 3v3H12z" fill="#fff" />
+        <circle cx="5" cy="11.5" r="2" fill="#fff" />
+        <circle cx="16" cy="11.5" r="2" fill="#fff" />
+      </svg>
+      {props.n}
+    </span>
   );
 }
 
 /**
- * The third screen: the day as it happens. What is at risk and why on the
- * left, the map and the stock on the right, the history and details below.
+ * Step 3: the day as it happens. One banner says what matters (late, or all
+ * on time), the map shows where, and the bar at the bottom says what to do.
  */
 export function Live(props: {
   run: RunView;
   live: NetworkSnapshot;
   impacts: OrderImpact[];
-  inventory: InventorySummary[];
   minute: number;
   plansBusy: boolean;
+  busy: boolean;
   onOpenPlans: () => void;
+  onSpeedUp: () => void;
+  onAddFog: () => void;
+  onDone: () => void;
   map: ReactNode;
-  eventLog: ReactNode;
-  fogPanel: ReactNode;
-  details: ReactNode;
+  tech: ReactNode;
 }) {
-  const { run, live, impacts } = props;
+  const { run, live, impacts, minute } = props;
   const at = (m: number) => clockAt(m, run.clockStartLabel);
+  const hhmm = (m: number) => at(m).replace(/ .*$/, "");
   const lines = orderLines(live, impacts);
   const head = lines[0];
-  const headline = situation(head, at);
-  const atRisk = impacts.filter((i) => i.status === "threatened").length;
-  const name = (id: string) =>
-    live.locations.find((l) => l.id === id)?.name ?? id;
+  const customer = (orderId: string) => {
+    const id = live.orders.find((o) => o.id === orderId)?.customerId ?? "";
+    return live.locations.find((l) => l.id === id)?.name ?? id;
+  };
+  const what = (orderId: string) => {
+    const o = live.orders.find((x) => x.id === orderId);
+    return o ? `${o.quantity} cartons` : "";
+  };
+  const atRisk = head && head.tone === "bad" && !head.impact.delivered;
+  const delayed = head && head.tone === "warn";
+  const allDone = lines.length > 0 && lines.every((l) => l.impact.delivered);
+  const fixed = run.receipts.length > 0;
+  const fog = live.disruptions.find(
+    (d) => d.id === head?.impact.disruptionIds[0],
+  );
+  const fogName = fog
+    ? (live.fogZones.find((z) => z.id === fog.zoneId)?.name ?? fog.zoneId)
+    : null;
+
+  let banner: ReactNode;
+  if (atRisk) {
+    const i = head.impact;
+    banner = (
+      <section
+        className="rounded-3xl border border-rose-200 bg-rose-50 px-6 py-6 sm:px-7"
+        data-testid="at-risk"
+      >
+        <p className="text-sm font-bold tracking-wide text-rose-800 uppercase">
+          {fogName && fog
+            ? `${fogName}: ${fog.effect.type === "closure" ? "closed" : "thick fog"} until ${hhmm(fog.endMinute)}`
+            : "Delivery at risk"}
+        </p>
+        <h1 className="font-display mt-2 text-3xl leading-tight font-bold sm:text-4xl">
+          {customer(head.orderId)}&apos;s delivery will be{" "}
+          <span className="text-rose-700" data-testid="minutes-late">
+            {duration(i.minutesLate)} late
+          </span>
+          .
+        </h1>
+        <p className="mt-1.5 text-slate-600" data-testid="situation">
+          {customer(head.orderId)} needs {what(head.orderId)} by{" "}
+          {hhmm(i.deadlineMinute)}. They now arrive at {hhmm(i.revisedEta)}.
+        </p>
+        <DeadlineLine impact={i} at={at} />
+      </section>
+    );
+  } else if (delayed) {
+    const i = head.impact;
+    banner = (
+      <section
+        className="rounded-3xl border border-amber-200 bg-amber-50 px-6 py-6 sm:px-7"
+        data-testid="all-clear"
+      >
+        <p className="text-sm font-bold tracking-wide text-amber-800 uppercase">
+          Slower, still on time
+        </p>
+        <h1 className="font-display mt-2 text-3xl leading-tight font-bold sm:text-4xl">
+          {customer(head.orderId)}&apos;s delivery is {duration(i.delayMinutes)}{" "}
+          later, but still on time.
+        </h1>
+        <p className="mt-1.5 text-slate-600" data-testid="situation">
+          It now arrives at {hhmm(i.revisedEta)}, before the{" "}
+          {hhmm(i.deadlineMinute)} deadline.
+        </p>
+      </section>
+    );
+  } else {
+    banner = (
+      <section
+        className="rounded-3xl border border-emerald-200 bg-emerald-50 px-6 py-6 sm:px-7"
+        data-testid="all-clear"
+      >
+        <p className="text-sm font-bold tracking-wide text-emerald-800 uppercase">
+          {fixed
+            ? "Fixed"
+            : live.disruptions.length
+              ? "Fog, no harm"
+              : "No fog today"}
+        </p>
+        <h1 className="font-display mt-2 text-3xl leading-tight font-bold sm:text-4xl">
+          {allDone
+            ? "Every delivery has arrived."
+            : "All deliveries are on time."}
+        </h1>
+        {head && (
+          <p className="mt-1.5 text-slate-600" data-testid="situation">
+            {customer(head.orderId)}
+            {head.impact.delivered
+              ? " received its order at "
+              : " gets its order at "}
+            {hhmm(head.impact.revisedEta)},{" "}
+            {head.impact.deadlineMinute - head.impact.revisedEta >= 0
+              ? `${duration(head.impact.deadlineMinute - head.impact.revisedEta)} before the ${hhmm(head.impact.deadlineMinute)} deadline.`
+              : `after the ${hhmm(head.impact.deadlineMinute)} deadline.`}
+          </p>
+        )}
+      </section>
+    );
+  }
 
   return (
-    <main className="mx-auto max-w-[1440px] px-4 py-5 sm:px-8">
-      <div className="flex flex-wrap gap-5">
-        <div className="flex min-w-0 flex-[1_1_340px] flex-col gap-4 lg:max-w-[440px]">
-          {head && head.tone === "bad" && !head.impact.delivered ? (
-            <Card tone="risk" testId="at-risk" label="Delivery at risk">
-              <Label className="text-rose-800">Delivery at risk</Label>
-              <p className="font-display mt-1.5 text-xl font-semibold">
-                {name(
-                  live.orders.find((o) => o.id === head.orderId)?.customerId ??
-                    "",
-                )}
+    <>
+      <main className="mx-auto max-w-[1440px] px-4 pt-5 pb-10 sm:px-8">
+        {banner}
+        <div className="mt-4 flex flex-wrap gap-4">
+          <div className="min-w-0 flex-[999_1_560px]">{props.map}</div>
+          <div className="flex min-w-0 flex-[1_1_280px] flex-col gap-3">
+            <section className="rounded-2xl border border-line bg-white p-5">
+              <p className="text-xs font-bold tracking-wide text-slate-500 uppercase">
+                Deliveries
               </p>
-              <p className="text-sm text-slate-600">
-                {head.what.replace(/ for .*$/, "")} · {head.impact.deadlineType}{" "}
-                deadline {at(head.impact.deadlineMinute)}
-              </p>
-              <p className="mt-3 flex items-baseline gap-2">
-                <span
-                  className="font-display text-5xl leading-none font-bold text-rose-700"
-                  data-testid="minutes-late"
-                >
-                  {duration(head.impact.minutesLate)}
-                </span>
-                <span className="text-rose-800">late</span>
-              </p>
-              <p
-                className="mt-2 text-sm text-slate-600"
-                data-testid="situation"
-              >
-                {headline.text}
-              </p>
-              <div className="mt-4">
-                <Button
-                  kind="danger"
-                  disabled={props.plansBusy}
-                  onClick={props.onOpenPlans}
-                  testId="open-plans"
-                >
-                  {props.plansBusy
-                    ? "Working out plans…"
-                    : `See recovery plans${atRisk > 1 ? ` for ${atRisk} orders` : ""} →`}
-                </Button>
-              </div>
-            </Card>
-          ) : (
-            <Card
-              tone={headline.tone === "warn" ? "plain" : "ok"}
-              testId="all-clear"
-            >
-              <Label
-                className={
-                  headline.tone === "warn"
-                    ? "text-amber-700"
-                    : "text-emerald-800"
-                }
-              >
-                {headline.tone === "warn" ? "Delayed, still on time" : "Status"}
-              </Label>
-              <p className="mt-1.5 text-base" data-testid="situation">
-                {headline.text}
-              </p>
-              <div className="mt-4 flex flex-wrap gap-2">
-                <LinkButton to="scenario" kind="secondary">
-                  Add fog
-                </LinkButton>
-              </div>
-            </Card>
-          )}
-          <EstimateNote s={live} />
-
-          {lines.length > 1 && (
-            <Card>
-              <Label>Other orders</Label>
-              <ul className="mt-2.5 grid gap-3" data-testid="impacts">
-                {lines.slice(1).map((l) => (
+              <ul className="mt-3 grid gap-3" data-testid="impacts">
+                {lines.map((l) => (
                   <li
                     key={l.orderId}
-                    className="flex items-center justify-between gap-3"
+                    className="flex items-start justify-between gap-3"
                     data-testid={`impact-${l.orderId}`}
                     data-status={l.impact.status}
                   >
-                    <div className="min-w-0">
-                      <p className="font-semibold">
-                        {name(
-                          live.orders.find((o) => o.id === l.orderId)
-                            ?.customerId ?? "",
-                        )}
-                      </p>
-                      <p className="text-sm text-slate-600">
-                        {l.what.replace(/ for .*$/, "")} ·{" "}
-                        {l.impact.delivered ? "arrived" : "ETA"}{" "}
-                        {at(l.impact.revisedEta)}
-                      </p>
-                    </div>
+                    <span className="min-w-0">
+                      <span className="block font-semibold">
+                        {customer(l.orderId)}
+                      </span>
+                      <span className="text-sm text-slate-600">
+                        {l.impact.delivered ? "arrived" : "arrives"}{" "}
+                        {hhmm(l.impact.revisedEta)}
+                      </span>
+                    </span>
                     {l.impact.minutesLate > 0 ? (
                       <Badge tone="bad">
                         {duration(l.impact.minutesLate)} late
                       </Badge>
                     ) : (
-                      <Badge tone="ok">
-                        {duration(
-                          l.impact.deadlineMinute - l.impact.revisedEta,
-                        )}{" "}
-                        spare
-                      </Badge>
+                      <Badge tone="ok">on time</Badge>
                     )}
                   </li>
                 ))}
               </ul>
-            </Card>
-          )}
-
-          <Card>
-            <Label>Trucks</Label>
-            <ul className="mt-2.5 grid gap-2.5 text-sm" data-testid="trucks">
-              {live.vehicles.map((v, i) => (
-                <li
-                  key={v.id}
-                  className="flex items-center gap-2.5"
-                  data-testid={`truck-${v.id}`}
-                >
-                  <span
-                    className={`flex size-7 flex-none items-center justify-center rounded-full text-[10px] font-bold text-white ${TRUCK_COLOUR[i % 3]}`}
-                  >
-                    {v.id.replace("TRK-", "T")}
-                  </span>
-                  <span>
-                    <span className="font-semibold">{v.name}</span>{" "}
-                    <span className="text-slate-600">
-                      {truckRole(live, v.id, at)}
-                    </span>
-                  </span>
-                </li>
-              ))}
-            </ul>
-          </Card>
-        </div>
-
-        <div className="flex min-w-0 flex-[999_1_560px] flex-col gap-4">
-          {props.map}
-          <div className="grid grid-cols-[repeat(auto-fit,minmax(170px,1fr))] gap-3">
-            {live.warehouses.map((w) => {
-              const rows = live.stock.filter(
-                (r) => r.warehouseId === w.locationId,
-              );
-              const sum = (f: (r: (typeof rows)[number]) => number) =>
-                rows.reduce((n, r) => n + f(r), 0);
-              const reserved = sum((r) => r.reserved);
-              const stored = sum((r) => r.stored);
-              return (
-                <div
-                  key={w.locationId}
-                  className="rounded-2xl border border-line bg-white p-3.5"
-                  data-testid={`stock-${w.locationId}`}
-                >
-                  <p className="text-xs text-slate-500">{name(w.locationId)}</p>
-                  <p className="text-2xl font-bold tabular-nums">
-                    {sum((r) => r.available)}
-                  </p>
-                  <p className="text-xs text-slate-600">
-                    on the shelf
-                    {reserved ? ` · ${reserved} set aside` : ""}
-                    {stored ? ` · ${stored} stored` : ""}
-                  </p>
-                </div>
-              );
-            })}
-            <div className="rounded-2xl border border-line bg-white p-3.5">
-              <p className="text-xs text-slate-500">In the network</p>
-              <p className="text-2xl font-bold tabular-nums">
-                {props.inventory[0]?.total ?? 0}
+            </section>
+            <section className="rounded-2xl border border-line bg-white p-5">
+              <p className="text-xs font-bold tracking-wide text-slate-500 uppercase">
+                Trucks
               </p>
-              <p className="text-xs text-slate-600">units · never changes</p>
-            </div>
+              <ul className="mt-3 grid gap-2.5 text-sm" data-testid="trucks">
+                {live.vehicles.map((v) => {
+                  const t = truckDetails(live, impacts, v.id, minute, at);
+                  return (
+                    <li
+                      key={v.id}
+                      className="flex items-center gap-2.5"
+                      data-testid={`truck-${v.id}`}
+                    >
+                      <TruckChip
+                        n={v.id.replace(/\D+/g, "")}
+                        colour={TRUCK_COLOUR[t?.tone ?? "muted"]}
+                      />
+                      <span>
+                        <b>{v.name}</b> {t?.state}
+                      </span>
+                    </li>
+                  );
+                })}
+              </ul>
+              <p className="mt-3 text-xs text-slate-500">
+                Hover or tap a truck on the map to see its load.
+              </p>
+            </section>
           </div>
         </div>
-      </div>
-
-      <div className="mt-5 grid min-w-0 gap-4">
-        {props.eventLog}
-        <Fold testId="advanced-fog" title="Add or change fog">
-          {props.fogPanel}
-        </Fold>
-        <Fold
-          testId="network-details"
-          title="Network details: stock ledger, warehouses, trucks, orders and shipments"
-        >
-          {props.details}
-        </Fold>
-      </div>
-    </main>
+        <TechDetails>{props.tech}</TechDetails>
+      </main>
+      <ActionBar>
+        {atRisk ? (
+          <>
+            <p className="text-base text-slate-600">
+              There are ways to fix this.{" "}
+              <b className="text-ink">Compare them side by side.</b>
+            </p>
+            <button
+              type="button"
+              className={bigButton("red")}
+              disabled={props.plansBusy}
+              onClick={props.onOpenPlans}
+              data-testid="open-plans"
+            >
+              {props.plansBusy
+                ? "Working out the options…"
+                : "See how to fix it →"}
+            </button>
+          </>
+        ) : allDone || fixed ? (
+          <>
+            <button
+              type="button"
+              className="min-h-11 cursor-pointer text-slate-700 underline"
+              onClick={props.onAddFog}
+            >
+              Add more fog
+            </button>
+            <button
+              type="button"
+              className={bigButton("green")}
+              onClick={props.onDone}
+              data-testid="to-done"
+            >
+              {fixed ? "See what you approved →" : "Finish →"}
+            </button>
+          </>
+        ) : (
+          <>
+            <button
+              type="button"
+              className="min-h-11 cursor-pointer text-slate-700 underline"
+              onClick={props.onAddFog}
+              data-testid="add-fog"
+            >
+              ← Add fog instead
+            </button>
+            <button
+              type="button"
+              className={bigButton()}
+              disabled={props.busy || run.clock.speed === 60}
+              onClick={props.onSpeedUp}
+              data-testid="speed-up"
+            >
+              {run.clock.speed === 60
+                ? "Running at full speed"
+                : "Speed up the day →"}
+            </button>
+          </>
+        )}
+      </ActionBar>
+    </>
   );
 }
