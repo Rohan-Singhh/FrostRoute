@@ -1,6 +1,10 @@
 import {
   HORIZON_MINUTE,
+  type Approval,
   type NetworkSnapshot,
+  type NewShipment,
+  type OptionArrival,
+  type RateCard,
   type RecoveryOption,
   type Rejection,
   type StockMove,
@@ -8,6 +12,7 @@ import {
   type WarehouseOps,
 } from "../../../contracts/src/index";
 import { routeTimeline } from "../movement";
+import { penalty } from "./cost";
 
 /**
  * Whether a plan can be carried out, with reasons a dispatcher can read.
@@ -286,6 +291,228 @@ export interface PlanChanges {
   strategy: Strategy;
   changes: RecoveryOption["changes"];
   arrivals: RecoveryOption["arrivals"];
+  /**
+   * The orders the plan recovers. Any other order in `arrivals` is one the
+   * plan only passes by (a passing truck's own load), and must not be made
+   * late without approval. Absent: every arrival is an order it recovers.
+   */
+  orderIds?: readonly string[];
+}
+
+const isHub = (s: NetworkSnapshot, id: string) =>
+  s.locations.find((l) => l.id === id)?.kind === "hub";
+
+/** A customer's name for an order, for messages. */
+const orderCustomer = (s: NetworkSnapshot, orderId: string) => {
+  const order = s.orders.find((o) => o.id === orderId);
+  return order ? placeName(s, order.customerId) : orderId;
+};
+
+/**
+ * A load handed over at a hub to a truck already on its way: the hub must be
+ * an authorised handover point (a hub, never a roadside junction or a
+ * customer's gate), the load must be going there under this plan, and the
+ * passing truck's new trip must stop there and then drive exactly the roads
+ * the load rides on. The truck must carry the class of goods and, on the
+ * part of the trip with both loads aboard, their weight and volume.
+ */
+export function handoffRejections(
+  s: NetworkSnapshot,
+  plan: PlanChanges,
+  n: NewShipment & { handoff: NonNullable<NewShipment["handoff"]> },
+): Rejection[] {
+  const out: Rejection[] = [];
+  const hub = placeName(s, n.originId);
+  if (!isHub(s, n.originId)) {
+    out.push({
+      code: "no-handover",
+      message: `${hub} is not a hub where loads may be handed over.`,
+    });
+  }
+  const from = s.shipments.find((x) => x.id === n.handoff.fromShipmentId);
+  const fromRoute = plan.changes.reroutes.find(
+    (r) => r.shipmentId === n.handoff.fromShipmentId,
+  );
+  if (!from || from.status === "delivered") {
+    out.push({
+      code: "no-handover",
+      message: "The load to hand over has already been delivered.",
+    });
+  } else {
+    if ((fromRoute?.destinationId ?? from.destinationId) !== n.originId) {
+      out.push({
+        code: "no-handover",
+        message: `${vehicleName(s, from.vehicleId)}'s load does not go to ${hub}.`,
+      });
+    }
+    if (from.quantity !== n.quantity || from.skuId !== n.skuId) {
+      out.push({
+        code: "invalid",
+        message: `The whole of ${vehicleName(s, from.vehicleId)}'s load must be handed over.`,
+      });
+    }
+  }
+  const carrier = s.shipments.find((x) => x.id === n.handoff.carrierShipmentId);
+  const truck = vehicleName(s, n.vehicleId);
+  if (
+    !carrier ||
+    carrier.status === "delivered" ||
+    carrier.vehicleId !== n.vehicleId
+  ) {
+    out.push({
+      code: "no-vehicle",
+      message: `${truck} is no longer on that trip.`,
+    });
+    return out;
+  }
+  const stop = plan.changes.reroutes.find((r) => r.shipmentId === carrier.id);
+  const h = stop?.handover;
+  if (
+    !stop ||
+    !h ||
+    h.hubId !== n.originId ||
+    h.fromShipmentId !== n.handoff.fromShipmentId ||
+    stop.route.slice(h.edgeIndex, h.edgeIndex + n.route.length).join(",") !==
+      n.route.join(",")
+  ) {
+    out.push({
+      code: "no-handover",
+      message: `${truck}'s trip does not stop at ${hub} for the load.`,
+    });
+  }
+  const v = s.vehicles.find((r) => r.id === n.vehicleId);
+  const sku = s.skus.find((k) => k.id === n.skuId);
+  const own = s.skus.find((k) => k.id === carrier.skuId);
+  if (v && sku) {
+    if (!v.storageClasses.includes(sku.storageClass)) {
+      out.push({
+        code: "storage-class",
+        message: `${truck} cannot carry ${sku.storageClass} goods.`,
+      });
+    }
+    const grams =
+      n.quantity * sku.unitWeightGrams +
+      carrier.quantity * (own?.unitWeightGrams ?? 0);
+    const litres =
+      n.quantity * sku.unitVolumeLitres +
+      carrier.quantity * (own?.unitVolumeLitres ?? 0);
+    if (grams > v.capacityGrams || litres > v.capacityLitres) {
+      out.push({
+        code: "capacity",
+        message: `${truck} would carry ${grams / 1000} kg and ${litres} litres from ${hub} to ${placeName(s, n.destinationId)}; it takes ${v.capacityGrams / 1000} kg and ${v.capacityLitres} litres.`,
+      });
+    }
+  }
+  return out;
+}
+
+/**
+ * Every order a plan sends new shipments to must still arrive in full, and
+ * in one delivery unless the order may be split. Delivered units and
+ * shipments the plan leaves alone count; diverted ones do not.
+ */
+export function orderRejections(
+  s: NetworkSnapshot,
+  plan: PlanChanges,
+): Rejection[] {
+  const out: Rejection[] = [];
+  const diverted = new Set(
+    plan.changes.reroutes
+      .filter((r) => r.destinationId !== undefined)
+      .map((r) => r.shipmentId),
+  );
+  const orderIds = [
+    ...new Set(plan.changes.newShipments.map((n) => n.orderId)),
+  ];
+  for (const orderId of orderIds) {
+    const order = s.orders.find((o) => o.id === orderId);
+    if (!order) continue;
+    const kept = s.shipments.filter(
+      (x) => x.orderId === orderId && !diverted.has(x.id),
+    );
+    const added = plan.changes.newShipments.filter(
+      (n) => n.orderId === orderId,
+    );
+    const units = [...kept, ...added].reduce((n, x) => n + x.quantity, 0);
+    if (units < order.quantity) {
+      out.push({
+        code: "incomplete",
+        message: `The plan delivers ${units} of the ${order.quantity} units ordered; the order must arrive in full.`,
+      });
+    } else if (units > order.quantity) {
+      out.push({
+        code: "invalid",
+        message: `The plan would deliver ${units} units for an order of ${order.quantity}.`,
+      });
+    }
+    if (!order.divisible && kept.length + added.length > 1) {
+      out.push({
+        code: "not-divisible",
+        message: `${placeName(s, order.customerId)}'s order must arrive in one delivery; it cannot be split.`,
+      });
+    }
+  }
+  return out;
+}
+
+/** Arrivals of orders the plan does not recover that it makes later and past their deadline. */
+function madeLate(
+  s: NetworkSnapshot,
+  plan: PlanChanges,
+): { arrival: OptionArrival; hard: boolean; rate: number }[] {
+  if (!plan.orderIds) return [];
+  const own = new Set(plan.orderIds);
+  return plan.arrivals.flatMap((a) => {
+    const order = s.orders.find((o) => o.id === a.orderId);
+    if (own.has(a.orderId) || !order) return [];
+    if (a.minutesLate <= a.plannedMinutesLate) return [];
+    return [
+      {
+        arrival: a,
+        hard: order.deadlineType === "hard",
+        rate: order.latePenaltyPaisePerHour,
+      },
+    ];
+  });
+}
+
+/** A plan may never make another order with a hard deadline late. */
+export function deadlineRejections(
+  s: NetworkSnapshot,
+  plan: PlanChanges,
+): Rejection[] {
+  return madeLate(s, plan)
+    .filter((l) => l.hard)
+    .map(({ arrival: a }) => ({
+      code: "deadline" as const,
+      message: `${orderCustomer(s, a.orderId)}'s order has a hard deadline; this plan would make it ${a.minutesLate} min late.`,
+    }));
+}
+
+/**
+ * Another order with a soft deadline that the plan makes late: allowed, but
+ * only with the dispatcher's explicit approval, and with its penalty counted.
+ */
+export function deadlineApprovals(
+  s: NetworkSnapshot,
+  card: RateCard,
+  plan: PlanChanges,
+): Approval[] {
+  return madeLate(s, plan)
+    .filter((l) => !l.hard)
+    .map(({ arrival: a, rate }) => {
+      const paise =
+        penalty(card, rate, a.minutesLate) -
+        penalty(card, rate, a.plannedMinutesLate);
+      return {
+        code: "soft-deadline" as const,
+        orderId: a.orderId,
+        minutesLate: a.minutesLate,
+        addedMinutes: a.minutesLate - a.plannedMinutesLate,
+        penaltyPaise: paise,
+        message: `${orderCustomer(s, a.orderId)}'s order would arrive ${a.minutesLate} min late. Its deadline is soft, so this plan needs your explicit approval.`,
+      };
+    });
 }
 
 /**
@@ -305,6 +532,21 @@ export function rejectionsFor(
       out.push(...routeRejections(s, r.route, r.fromMinute));
     }
     if (r.destinationId === undefined) continue;
+    // A load taken to a hub is handed over there; the shipment that takes it
+    // on is checked with the new shipments.
+    if (isHub(s, r.destinationId)) {
+      if (
+        !plan.changes.newShipments.some(
+          (n) => n.handoff?.fromShipmentId === r.shipmentId,
+        )
+      ) {
+        out.push({
+          code: "no-handover",
+          message: `Nothing takes the load on from ${placeName(s, r.destinationId)}.`,
+        });
+      }
+      continue;
+    }
     const x = s.shipments.find((sh) => sh.id === r.shipmentId);
     if (!x || x.status === "delivered") {
       out.push({
@@ -340,6 +582,10 @@ export function rejectionsFor(
   }
   for (const x of plan.changes.newShipments) {
     out.push(...routeRejections(s, x.route, x.departMinute));
+    if (x.handoff) {
+      out.push(...handoffRejections(s, plan, { ...x, handoff: x.handoff }));
+      continue;
+    }
     out.push(...substitutionRejections(s, x.orderId, x.originId, x.skuId));
     out.push(
       ...vehicleRejections(s, x.vehicleId, x.originId, x.skuId, x.quantity),
@@ -349,6 +595,8 @@ export function rejectionsFor(
     );
   }
   out.push(...stockRejections(s, plan.changes.stockMoves));
+  out.push(...orderRejections(s, plan));
+  out.push(...deadlineRejections(s, plan));
   for (const a of plan.arrivals) out.push(...horizonRejections(a.eta));
   // One reason once, however many checks found it.
   return out.filter(

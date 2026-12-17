@@ -31,8 +31,15 @@ export function advanceTo(input: NetworkSnapshot, minute: number): Advance {
   for (const x of s.shipments) {
     if (x.status === "delivered") continue;
     const timeline = routeTimeline(s, x);
-    if (x.status === "planned" && x.departMinute <= minute) {
-      due.push(event("departed", x.departMinute, x, x.originId));
+    // A load handed over at a hub leaves when its carrier does.
+    const departs = x.handoff
+      ? Math.max(
+          x.departMinute,
+          Math.ceil(timeline.legs[0]!.startMinute - 1e-6),
+        )
+      : x.departMinute;
+    if (x.status === "planned" && departs <= minute) {
+      due.push(event("departed", departs, x, x.originId));
     }
     if (timeline.arriveMinute <= minute) {
       due.push(event("arrived", timeline.arriveMinute, x, x.destinationId));
@@ -87,7 +94,8 @@ function depart(s: NetworkSnapshot, x: Shipment) {
 
 /**
  * Units reach the destination: a customer takes delivery, a warehouse adds
- * them to stock (available, or stored for a diverted load).
+ * them to stock (available, or stored for a diverted load). At a hub the
+ * units wait for the truck they are handed over to, so no stock changes.
  */
 function arrive(s: NetworkSnapshot, x: Shipment, minute: number) {
   x.status = "delivered";

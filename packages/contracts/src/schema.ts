@@ -107,7 +107,7 @@ export const OrderSchema = z
 export const ShipmentSchema = z
   .object({
     id,
-    /** The order it delivers; absent for a transfer to a warehouse. */
+    /** The order it delivers; absent for a transfer to a warehouse (or to a hub, for a handover). */
     orderId: id.optional(),
     /** The order a diverted load was meant for, kept for the record. */
     divertedFromOrderId: id.optional(),
@@ -127,10 +127,31 @@ export const ShipmentSchema = z
           .object({
             edgeIndex: z.number().int().nonnegative(),
             minute: z.number().nonnegative(),
+            /**
+             * A handover at the node: the vehicle also stays until `minutes`
+             * after both it and shipment `shipmentId` have arrived there.
+             */
+            handover: z
+              .object({
+                shipmentId: id,
+                minutes: z.number().int().nonnegative(),
+              })
+              .strict()
+              .optional(),
           })
           .strict(),
       )
       .max(8)
+      .optional(),
+    /**
+     * Units handed over at the origin hub: they came off shipment
+     * fromShipmentId there and ride on carrierShipmentId's trip (the same
+     * vehicle), so this shipment's timing is that trip's, from the hub to
+     * the destination.
+     */
+    handoff: z
+      .object({ fromShipmentId: id, carrierShipmentId: id })
+      .strict()
       .optional(),
     skuId: id,
     quantity: positive,

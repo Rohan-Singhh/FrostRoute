@@ -24,6 +24,15 @@ import {
 } from "../costs";
 import { Pill } from "./NetworkPanel";
 
+/** How each kind of plan is named where it does not apply. */
+const NOT_OFFERED_LABEL: Record<RecoveryOption["strategy"], string> = {
+  wait: "Waiting",
+  detour: "Another route",
+  substitute: "Another warehouse",
+  pickup: "A passing truck",
+  split: "Splitting the order",
+};
+
 /** What the comparison measures, and every rate behind it, with sources. */
 function HowCosts(props: { card: RateCard; s: NetworkSnapshot }) {
   const { card, s } = props;
@@ -99,6 +108,30 @@ function HowCosts(props: { card: RateCard; s: NetworkSnapshot }) {
           <p className="text-slate-600">{RECOVERY_CONTEXT.stretches.source}</p>
         )}
         {RECOVERY_CONTEXT.ops && <HowStoring ops={RECOVERY_CONTEXT.ops} />}
+        <p data-testid="pickup-note">
+          <span className="font-medium">A passing truck.</span> A truck already
+          on its way elsewhere may stop at a transfer hub on its route (loads
+          are never moved between trucks at a roadside junction or a
+          customer&apos;s gate), take the delayed load on and deliver it to the
+          customer before going on to its own destination. The move starts once
+          both trucks are at the hub and takes the unloading time plus the
+          loading time above; the load goes on last so it comes off first. The
+          truck&apos;s weight limit is checked for every part of the trip. A
+          truck stuck on a closed road cannot hand a load over. If the stop
+          would make the passing truck&apos;s own order late, a hard deadline
+          rules it out and a soft one needs your explicit approval, with its
+          penalty counted. Unloading counts as handling, loading as dispatch
+          handling, and the passing truck&apos;s time at the hub as waiting.
+        </p>
+        <p data-testid="split-note">
+          <span className="font-medium">Splitting an order.</span> Only when no
+          single warehouse can send the whole load, and only for orders that may
+          arrive in more than one delivery and goods that are interchangeable:
+          two warehouses, at most, each send part on their own free truck. A
+          split that cannot make up the full quantity is ruled out: the order
+          must arrive in full. It is costed as a substitution with two
+          replacement trips.
+        </p>
       </div>
     </details>
   );
@@ -154,10 +187,105 @@ function HowStoring(props: { ops: WarehouseOps }) {
   );
 }
 
+/** Names for places, trucks and an option's customer. */
+function namesFor(s: NetworkSnapshot, o: RecoveryOption) {
+  const name = (id: string) =>
+    s.locations.find((l) => l.id === id)?.name ??
+    s.roads.junctions.find((j) => j.id === id)?.name ??
+    id;
+  const truck = (id: string | null) =>
+    s.vehicles.find((v) => v.id === id)?.name ?? "a truck";
+  const order = s.orders.find((x) => x.id === o.orderIds[0]);
+  const customer = order ? name(order.customerId) : "the customer";
+  return { name, truck, customer };
+}
+
 /**
- * What a substitution does, step by step, and the stock it would move,
- * worked out on a copy of the run: nothing changes until it is approved.
+ * The stock a plan would move by the end of the day, worked out on a copy of
+ * the run: nothing changes until it is approved.
  */
+function PreviewStock(props: {
+  option: RecoveryOption;
+  s: NetworkSnapshot;
+  minute: number;
+}) {
+  const { option: o, s } = props;
+  const { name } = namesFor(s, o);
+  const preview = useMemo(
+    () =>
+      o.feasible ? previewPlan(s, o, props.minute, RECOVERY_CONTEXT.ops) : null,
+    [s, o, props.minute],
+  );
+  if (preview?.ok !== true) return null;
+  const changed = preview.preview.stock.filter(
+    (r) =>
+      r.with.available !== r.without.available ||
+      r.with.stored !== r.without.stored,
+  );
+  if (!changed.length) return null;
+  return (
+    <p className="mt-1" data-testid="preview-stock">
+      Stock at the end of the day, without this plan → with it:{" "}
+      {changed
+        .map((r) => {
+          const parts: string[] = [];
+          if (r.with.available !== r.without.available) {
+            parts.push(
+              `on the shelf ${r.without.available} → ${r.with.available}`,
+            );
+          }
+          if (r.with.stored !== r.without.stored) {
+            parts.push(`stored ${r.without.stored} → ${r.with.stored}`);
+          }
+          return `${name(r.warehouseId)} ${parts.join(", ")}`;
+        })
+        .join("; ")}
+      . {preview.preview.totalUnits.after} units in the network either way.
+    </p>
+  );
+}
+
+type Storage = NonNullable<RecoveryOption["substitution"]>["storage"];
+type Supply = NonNullable<RecoveryOption["substitution"]>["supply"];
+
+/** The delayed load taken to a warehouse and stored there. */
+function StorageStep(props: {
+  st: Storage;
+  n: ReturnType<typeof namesFor>;
+  at: (minute: number) => string;
+}) {
+  const { st, n, at } = props;
+  return (
+    <li>
+      {n.truck(st.vehicleId)} takes its {st.units} units to{" "}
+      {n.name(st.warehouseId)}, arriving {at(st.arriveMinute)}. They are
+      unloaded ({duration(st.unloadMinutes)}
+      {st.unloadStartMinute > st.arriveMinute &&
+        `, from ${at(st.unloadStartMinute)} when receiving opens`}
+      ) and stored for {st.storedDays} day
+      {st.storedDays === 1 ? "" : "s"}. {st.disposition}
+    </li>
+  );
+}
+
+/** A warehouse sending units to the customer on its own truck. */
+function SupplyStep(props: {
+  sp: Supply;
+  n: ReturnType<typeof namesFor>;
+  at: (minute: number) => string;
+}) {
+  const { sp, n, at } = props;
+  return (
+    <li>
+      {n.name(sp.warehouseId)} loads {sp.units} units from its free stock onto{" "}
+      {n.truck(sp.vehicleId)} ({duration(sp.loadMinutes)}, from{" "}
+      {at(sp.loadStartMinute)}), which leaves at {at(sp.departMinute)} and
+      reaches {n.customer} at {at(sp.arriveMinute)}.
+    </li>
+  );
+}
+
+/** What a substitution does, step by step, and the stock it would move. */
 function SubstitutionSteps(props: {
   option: RecoveryOption;
   s: NetworkSnapshot;
@@ -166,65 +294,102 @@ function SubstitutionSteps(props: {
 }) {
   const { option: o, s, at } = props;
   const sub = o.substitution!;
-  const name = (id: string) => s.locations.find((l) => l.id === id)?.name ?? id;
-  const truck = (id: string | null) =>
-    s.vehicles.find((v) => v.id === id)?.name ?? "a truck";
-  const order = s.orders.find((x) => x.id === o.orderIds[0]);
-  const customer = order ? name(order.customerId) : "the customer";
-  const preview = useMemo(
-    () =>
-      o.feasible ? previewPlan(s, o, props.minute, RECOVERY_CONTEXT.ops) : null,
-    [s, o, props.minute],
-  );
-  const st = sub.storage;
-  const sp = sub.supply;
-  const changed =
-    preview?.ok === true
-      ? preview.preview.stock.filter(
-          (r) =>
-            r.with.available !== r.without.available ||
-            r.with.stored !== r.without.stored,
-        )
-      : [];
+  const n = namesFor(s, o);
   return (
     <div className="mt-1 text-xs text-slate-700" data-testid="substitution">
       <ol className="list-decimal pl-5">
+        <StorageStep st={sub.storage} n={n} at={at} />
+        <SupplyStep sp={sub.supply} n={n} at={at} />
+      </ol>
+      <PreviewStock option={o} s={s} minute={props.minute} />
+    </div>
+  );
+}
+
+/** A split delivery: the load stored, and two warehouses each sending part. */
+function SplitSteps(props: {
+  option: RecoveryOption;
+  s: NetworkSnapshot;
+  minute: number;
+  at: (minute: number) => string;
+}) {
+  const { option: o, s, at } = props;
+  const split = o.split!;
+  const n = namesFor(s, o);
+  const total = split.supplies.reduce((sum, p) => sum + p.units, 0);
+  return (
+    <div className="mt-1 text-xs text-slate-700" data-testid="split">
+      <ol className="list-decimal pl-5">
+        <StorageStep st={split.storage} n={n} at={at} />
+        {split.supplies.map((sp) => (
+          <SupplyStep key={sp.warehouseId} sp={sp} n={n} at={at} />
+        ))}
+      </ol>
+      <p className="mt-1">
+        Together they send {total} units; the order arrives with the later
+        truck.
+      </p>
+      <PreviewStock option={o} s={s} minute={props.minute} />
+    </div>
+  );
+}
+
+/** "1,800 kg". */
+const kg = (grams: number) =>
+  `${(grams / 1000).toLocaleString("en-IN", { maximumFractionDigits: 1 })} kg`;
+
+/**
+ * A passing-truck pickup: the handover at the hub, the loading order, the
+ * load on each part of the trip and the passing truck's own revised arrival.
+ */
+function PickupSteps(props: {
+  option: RecoveryOption;
+  s: NetworkSnapshot;
+  minute: number;
+  at: (minute: number) => string;
+}) {
+  const { option: o, s, at } = props;
+  const p = o.pickup!;
+  const n = namesFor(s, o);
+  const hub = n.name(p.hubId);
+  const cargo = n.truck(p.cargo.vehicleId);
+  const passing = n.truck(p.carrier.vehicleId);
+  const dest = n.name(p.carrier.destinationId);
+  const late = p.carrier.arriveMinute - p.carrier.plannedArriveMinute;
+  return (
+    <div className="mt-1 text-xs text-slate-700" data-testid="pickup">
+      <ol className="list-decimal pl-5">
         <li>
-          {truck(st.vehicleId)} takes its {st.units} units to{" "}
-          {name(st.warehouseId)}, arriving {at(st.arriveMinute)}. They are
-          unloaded ({duration(st.unloadMinutes)}
-          {st.unloadStartMinute > st.arriveMinute &&
-            `, from ${at(st.unloadStartMinute)} when receiving opens`}
-          ) and stored for {st.storedDays} day
-          {st.storedDays === 1 ? "" : "s"}. {st.disposition}
+          {cargo} takes its {p.cargo.units} units to {hub}, arriving{" "}
+          {at(p.cargo.arriveMinute)}.
         </li>
         <li>
-          {name(sp.warehouseId)} loads {sp.units} units from its free stock onto{" "}
-          {truck(sp.vehicleId)} ({duration(sp.loadMinutes)}, from{" "}
-          {at(sp.loadStartMinute)}), which leaves at {at(sp.departMinute)} and
-          reaches {customer} at {at(sp.arriveMinute)}.
+          {passing}, on its way to {dest} with {p.carrier.units} units of its
+          own, reaches {hub} at {at(p.carrier.arriveHubMinute)}. From{" "}
+          {at(p.transfer.startMinute)} the load is moved across: unloading{" "}
+          {duration(p.transfer.unloadMinutes)}, loading{" "}
+          {duration(p.transfer.loadMinutes)}. It goes on last, so it comes off
+          first.
+        </li>
+        <li>
+          {passing} delivers the {p.cargo.units} units to {n.customer} at{" "}
+          {at(p.deliverMinute)}, then reaches {dest} at{" "}
+          {at(p.carrier.arriveMinute)} instead of{" "}
+          {at(p.carrier.plannedArriveMinute)}
+          {late > 0 ? ` (${duration(late)} later)` : ""}.
         </li>
       </ol>
-      {changed.length > 0 && preview?.ok && (
-        <p className="mt-1" data-testid="preview-stock">
-          Stock at the end of the day, without this plan → with it:{" "}
-          {changed
-            .map((r) => {
-              const parts: string[] = [];
-              if (r.with.available !== r.without.available) {
-                parts.push(
-                  `on the shelf ${r.without.available} → ${r.with.available}`,
-                );
-              }
-              if (r.with.stored !== r.without.stored) {
-                parts.push(`stored ${r.without.stored} → ${r.with.stored}`);
-              }
-              return `${name(r.warehouseId)} ${parts.join(", ")}`;
-            })
-            .join("; ")}
-          . {preview.preview.totalUnits.after} units in the network either way.
-        </p>
-      )}
+      <p className="mt-1" data-testid="pickup-load">
+        Load on {passing}:{" "}
+        {p.legs
+          .map(
+            (l) =>
+              `${n.name(l.fromId)} to ${n.name(l.toId)} ${l.units} units, ${kg(l.grams)}`,
+          )
+          .join("; ")}
+        . It takes {kg(p.capacityGrams)}.
+      </p>
+      <PreviewStock option={o} s={s} minute={props.minute} />
     </div>
   );
 }
@@ -240,12 +405,16 @@ function OptionCard(props: {
 }) {
   const { option: o, s, at } = props;
   const arrival = o.arrivals[0]!;
-  // A substitution lists its own steps; a road plan lists its roads.
-  const roads = o.substitution
-    ? []
-    : o.changes.reroutes.flatMap((r) =>
-        r.route.map((id) => s.roads.edges.find((e) => e.id === id)?.name ?? id),
-      );
+  // Plans that move loads between trucks or warehouses list their own steps;
+  // a road plan lists its roads.
+  const roads =
+    o.substitution || o.split || o.pickup
+      ? []
+      : o.changes.reroutes.flatMap((r) =>
+          r.route.map(
+            (id) => s.roads.edges.find((e) => e.id === id)?.name ?? id,
+          ),
+        );
   return (
     <li
       className={`min-w-0 rounded-xl border p-3 ${
@@ -265,6 +434,9 @@ function OptionCard(props: {
           </Pill>
         )}
         {!o.feasible && <Pill tone="red">Not possible</Pill>}
+        {o.feasible && o.approvals.length > 0 && (
+          <Pill tone="amber">Needs your approval</Pill>
+        )}
       </div>
       {!o.feasible ? null : (
         <>
@@ -288,6 +460,22 @@ function OptionCard(props: {
           {o.substitution && (
             <SubstitutionSteps option={o} s={s} minute={props.minute} at={at} />
           )}
+          {o.split && (
+            <SplitSteps option={o} s={s} minute={props.minute} at={at} />
+          )}
+          {o.pickup && (
+            <PickupSteps option={o} s={s} minute={props.minute} at={at} />
+          )}
+          {o.approvals.map((a) => (
+            <p
+              key={a.orderId}
+              className="mt-1 text-xs text-amber-800"
+              data-testid="approval"
+            >
+              {a.message} Its late penalty, {money(a.penaltyPaise)}, is included
+              in the extra cost.
+            </p>
+          ))}
           {o.costs.length > 0 ? (
             <ul className="mt-1 list-disc pl-5 text-xs text-slate-700">
               {o.costs.map((l) => (
@@ -369,6 +557,18 @@ export function RecoveryPanel(props: {
                 />
               ))}
             </ol>
+            {c.notOffered.length > 0 && (
+              <ul
+                className="mt-2 grid gap-1 text-xs text-slate-600"
+                data-testid="not-offered"
+              >
+                {c.notOffered.map((n) => (
+                  <li key={`${n.strategy}-${n.reason}`}>
+                    {NOT_OFFERED_LABEL[n.strategy]}: {n.reason}
+                  </li>
+                ))}
+              </ul>
+            )}
           </section>
         );
       })}

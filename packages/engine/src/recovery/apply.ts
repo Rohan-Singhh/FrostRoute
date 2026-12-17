@@ -69,7 +69,8 @@ function roadsBefore(
 
 /**
  * The snapshot with a plan's changes made, as at approval: reroutes and
- * diversions take effect from the plan's start node, stock moves out of
+ * diversions take effect from the plan's start node (a passing truck also
+ * holds at the hub for a handover), stock moves out of
  * available or reserved happen now, new shipments are planned (their units
  * reserved at the origin) and depart at their minute. Moves out of in-transit
  * happen later, when the diverted load arrives. The plan is checked again
@@ -101,12 +102,30 @@ export function applyPlan(
     x.notBefore = [
       ...(x.notBefore ?? []),
       { edgeIndex: before, minute: r.fromMinute },
+      // A stop on the new route where another load is handed over.
+      ...(r.handover
+        ? [
+            {
+              edgeIndex: before + r.handover.edgeIndex,
+              minute: r.handover.minute,
+              handover: {
+                shipmentId: r.handover.fromShipmentId,
+                minutes: r.handover.minutes,
+              },
+            },
+          ]
+        : []),
     ];
     if (r.destinationId !== undefined) {
       x.destinationId = r.destinationId;
       if (x.orderId !== undefined) x.divertedFromOrderId = x.orderId;
       delete x.orderId;
-      x.receiveAs = r.receiveAs ?? "available";
+      // At a hub the load is handed over, not received into stock.
+      if (s.warehouses.some((w) => w.locationId === r.destinationId)) {
+        x.receiveAs = r.receiveAs ?? "available";
+      } else {
+        delete x.receiveAs;
+      }
     }
     if (!x.route.length) return invalid(`${x.id} would have no roads left.`);
     // Travel already done must not change.
@@ -210,6 +229,9 @@ export function previewPlan(
   const customers = new Set(
     input.locations.filter((l) => l.kind === "customer").map((l) => l.id),
   );
+  const hubs = new Set(
+    input.locations.filter((l) => l.kind === "hub").map((l) => l.id),
+  );
   const deliveries = withPlan.shipments
     .filter(
       (x) =>
@@ -223,7 +245,9 @@ export function previewPlan(
       minute: x.deliveredMinute!,
       receiveAs: customers.has(x.destinationId)
         ? ("customer" as const)
-        : (x.receiveAs ?? "available"),
+        : hubs.has(x.destinationId)
+          ? ("handed-over" as const)
+          : (x.receiveAs ?? "available"),
     }))
     .sort(
       (a, b) => a.minute - b.minute || a.shipmentId.localeCompare(b.shipmentId),

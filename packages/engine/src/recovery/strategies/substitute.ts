@@ -88,7 +88,7 @@ const drivenPrefix = (x: Shipment, start: TripStart) =>
   x.route.slice(0, x.route.length - start.remaining.length);
 
 /** Quickest route between two nodes on open roads, or, failing that, on any road (so its closure can be named). */
-function routeBetween(
+export function routeBetween(
   s: NetworkSnapshot,
   from: string,
   to: string,
@@ -297,6 +297,38 @@ export function substituteDraft(
 }
 
 /**
+ * Warehouses a truck could take its load to on open roads, best first: those
+ * on its planned route (no extra driving), then the fewest kilometres off it,
+ * then the quickest to reach.
+ */
+export function storesByPreference(
+  s: NetworkSnapshot,
+  start: TripStart,
+): string[] {
+  const reach = fastestRoutes(
+    s,
+    start.nodeId,
+    new Set(closedRoads(s, start.minute).keys()),
+  );
+  const planned = new Set(start.remaining);
+  const edges = new Map(s.roads.edges.map((e) => [e.id, e]));
+  const offRoute = (id: string) =>
+    reach
+      .get(id)!
+      .route.filter((e) => !planned.has(e))
+      .reduce((n, e) => n + (edges.get(e)?.lengthMetres ?? 0), 0);
+  return s.warehouses
+    .map((w) => w.locationId)
+    .filter((id) => reach.has(id))
+    .sort(
+      (a, b) =>
+        offRoute(a) - offRoute(b) ||
+        reach.get(a)!.minutes - reach.get(b)!.minutes ||
+        a.localeCompare(b),
+    );
+}
+
+/**
  * Every substitution for a shipment on its way to a customer: one per
  * warehouse that might supply the order, each storing the load at the first
  * other warehouse the truck can reach on open roads that has room and is
@@ -316,29 +348,7 @@ export function substitutePlans(
   const order = s.orders.find((o) => o.id === x.orderId);
   if (!order || order.customerId !== x.destinationId) return [];
 
-  const reach = fastestRoutes(
-    s,
-    start.nodeId,
-    new Set(closedRoads(s, start.minute).keys()),
-  );
-  // A store on the planned route costs no extra driving, so it comes first;
-  // then the fewest kilometres off the route, then the quickest to reach.
-  const planned = new Set(start.remaining);
-  const edges = new Map(s.roads.edges.map((e) => [e.id, e]));
-  const offRoute = (id: string) =>
-    reach
-      .get(id)!
-      .route.filter((e) => !planned.has(e))
-      .reduce((n, e) => n + (edges.get(e)?.lengthMetres ?? 0), 0);
-  const stores = s.warehouses
-    .map((w) => w.locationId)
-    .filter((id) => reach.has(id))
-    .sort(
-      (a, b) =>
-        offRoute(a) - offRoute(b) ||
-        reach.get(a)!.minutes - reach.get(b)!.minutes ||
-        a.localeCompare(b),
-    );
+  const stores = storesByPreference(s, start);
   const suppliers = s.warehouses
     .map((w) => w.locationId)
     .sort((a, b) => a.localeCompare(b));

@@ -4,10 +4,7 @@ import type {
   Rate,
   RateCard,
   RateUnit,
-  RecoveryComparison,
-  RecoveryOption,
   RoadStretches,
-  Strategy,
 } from "../../../contracts/src/index";
 
 /**
@@ -321,54 +318,20 @@ export function tollOn(
   }));
 }
 
-// ---- Comparing options ----------------------------------------------------
-
-const STRATEGY_ORDER: Record<Strategy, number> = {
-  wait: 0,
-  detour: 1,
-  substitute: 2,
-  pickup: 3,
-  split: 4,
-};
-
-const worstLate = (o: RecoveryOption) =>
-  Math.max(...o.arrivals.map((a) => a.minutesLate));
-
-/**
- * Feasible options cheapest first (then least late, then the simpler
- * strategy), rejected ones after. The cheapest feasible option is
- * recommended; the comparison is partial when any feasible option has an
- * unknown cost.
- */
-export function compareOptions(
-  orderId: string,
-  minute: number,
-  options: RecoveryOption[],
-  routesConsidered = 0,
-): RecoveryComparison {
-  const sorted = [...options].sort(
-    (a, b) =>
-      Number(b.feasible) - Number(a.feasible) ||
-      (a.feasible ? a.totalPaise - b.totalPaise : 0) ||
-      worstLate(a) - worstLate(b) ||
-      STRATEGY_ORDER[a.strategy] - STRATEGY_ORDER[b.strategy] ||
-      a.id.localeCompare(b.id),
-  );
-  const feasible = sorted.filter((o) => o.feasible);
-  const best = feasible[0];
-  return {
-    orderId,
-    minute,
-    options: sorted,
-    recommendedId: best?.id ?? null,
-    partial: feasible.some((o) => o.partial),
-    savings: best
-      ? feasible.slice(1).map((o) => ({
-          optionId: o.id,
-          paise: o.totalPaise - best.totalPaise,
-          partial: o.partial || best.partial,
-        }))
-      : [],
-    routesConsidered,
-  };
+/** Per-class toll metres added up over several changes, in card order; null when any is unknown. */
+export function sumTolls(
+  card: RateCard,
+  ...parts: PlanQuantities["toll"][]
+): PlanQuantities["toll"] {
+  const sum = new Map<string, number>();
+  for (const part of parts) {
+    if (part === null) return null;
+    for (const t of part) {
+      sum.set(t.classId, (sum.get(t.classId) ?? 0) + t.metres);
+    }
+  }
+  return (card.tolls ?? []).map((c) => ({
+    classId: c.id,
+    metres: sum.get(c.id) ?? 0,
+  }));
 }

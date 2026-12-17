@@ -271,27 +271,123 @@ function waitAhead(
   return id ? { wait, id } : null;
 }
 
+type TimedShipment = Pick<
+  Shipment,
+  "id" | "route" | "originId" | "destinationId" | "departMinute"
+> &
+  Partial<Pick<Shipment, "notBefore" | "handoff" | "deliveredMinute">>;
+
+/** Handovers and carried loads may refer to each other; this bounds the chain. */
+const MAX_HANDOVER_DEPTH = 4;
+
 /**
  * Lays a route out in time under the snapshot's disruptions (or the ones
  * given). Throws RouteError if the edges do not form a connected path from
  * origin to destination.
+ *
+ * A shipment handed over at a hub (`handoff`) rides on its carrier's trip, so
+ * its timeline is the carrier's, from the hub to its destination. A
+ * `notBefore` handover holds the truck at a node until a set time after both
+ * it and the handed-over load have arrived.
  */
 export function routeTimeline(
   s: NetworkSnapshot,
-  shipment: Pick<
-    Shipment,
-    "id" | "route" | "originId" | "destinationId" | "departMinute"
-  > &
-    Partial<Pick<Shipment, "notBefore">>,
+  shipment: TimedShipment,
   disruptions: readonly Disruption[] = s.disruptions,
 ): Timeline {
+  return timelineOf(s, shipment, disruptions, 0);
+}
+
+function shipmentById(s: NetworkSnapshot, id: string, depth: number) {
+  const x = s.shipments.find((sh) => sh.id === id);
+  if (!x) throw new RouteError(`unknown shipment ${id}`);
+  if (depth > MAX_HANDOVER_DEPTH) {
+    throw new RouteError(`${id}: handovers refer to each other in a loop`);
+  }
+  return x;
+}
+
+/** The part of a carrier's trip a handed-over load rides on. */
+function carriedTimeline(
+  s: NetworkSnapshot,
+  shipment: TimedShipment & { handoff: NonNullable<Shipment["handoff"]> },
+  disruptions: readonly Disruption[],
+  depth: number,
+): Timeline {
+  const carrier = shipmentById(
+    s,
+    shipment.handoff.carrierShipmentId,
+    depth + 1,
+  );
+  const trip = timelineOf(s, carrier, disruptions, depth + 1);
+  const route = shipment.route.join(",");
+  const k = trip.legs.findIndex(
+    (l, i) =>
+      l.fromNode === shipment.originId &&
+      trip.legs
+        .slice(i, i + shipment.route.length)
+        .map((x) => x.edge.id)
+        .join(",") === route,
+  );
+  const legs = k < 0 ? [] : trip.legs.slice(k, k + shipment.route.length);
+  const last = legs[legs.length - 1];
+  if (!last || last.toNode !== shipment.destinationId) {
+    throw new RouteError(
+      `${shipment.id}: its roads are not part of ${carrier.id}'s trip`,
+    );
+  }
+  const reached = k > 0 ? trip.legs[k - 1]!.endMinute : trip.departMinute;
+  return {
+    legs,
+    holds: trip.holds.filter(
+      (h) =>
+        h.startMinute >= reached - 1e-6 && h.endMinute <= last.endMinute + 1e-6,
+    ),
+    departMinute: shipment.departMinute,
+    arriveExact: last.endMinute,
+    arriveMinute: Math.ceil(last.endMinute - 1e-6),
+    disruptionIds: trip.disruptionIds,
+  };
+}
+
+function timelineOf(
+  s: NetworkSnapshot,
+  shipment: TimedShipment,
+  disruptions: readonly Disruption[],
+  depth: number,
+): Timeline {
+  if (shipment.handoff) {
+    return carriedTimeline(
+      s,
+      { ...shipment, handoff: shipment.handoff },
+      disruptions,
+      depth,
+    );
+  }
   const oriented = orient(s, shipment, disruptions);
-  const release = (index: number) =>
+  /** The minute a handed-over load's arrival is recorded, before or after it happens. */
+  const loadArrives = (id: string) => {
+    const x = shipmentById(s, id, depth + 1);
+    return (
+      x.deliveredMinute ?? timelineOf(s, x, disruptions, depth + 1).arriveMinute
+    );
+  };
+  // The truck reached the node at t: a handover keeps it there until the
+  // load has also arrived and been moved across.
+  const release = (index: number, t: number) =>
     Math.max(
       -Infinity,
       ...(shipment.notBefore ?? [])
         .filter((n) => n.edgeIndex === index)
-        .map((n) => n.minute),
+        .map((n) =>
+          n.handover
+            ? Math.max(
+                n.minute,
+                Math.max(t, loadArrives(n.handover.shipmentId)) +
+                  n.handover.minutes,
+              )
+            : n.minute,
+        ),
     );
   const legs: Leg[] = [];
   const holds: Hold[] = [];
@@ -325,7 +421,7 @@ export function routeTimeline(
 
   oriented.forEach((o, i) => {
     // A plan's start: the truck leaves this node no earlier than the plan says.
-    const released = release(i);
+    const released = release(i, t);
     if (released > t) hold(o, released, null);
     if (holdingPermitted(s, o.fromNode)) {
       const ahead = waitAhead(s, oriented, i, t);
@@ -349,7 +445,7 @@ export function routeTimeline(
   });
   // A plan that ends the trip where the truck already is records the arrival
   // no earlier than the plan's start.
-  const end = release(oriented.length);
+  const end = release(oriented.length, t);
   const lastLeg = oriented[oriented.length - 1];
   if (end > t && lastLeg) {
     holdAt(

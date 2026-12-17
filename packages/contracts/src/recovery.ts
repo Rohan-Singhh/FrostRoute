@@ -273,6 +273,16 @@ export const RejectionSchema = z
       "not-substitutable",
       /** The warehouse does not stock the SKU the order needs. */
       "sku-mismatch",
+      /** Another order with a hard deadline would be made late. */
+      "deadline",
+      /** The plan would not deliver the order in full. */
+      "incomplete",
+      /** The order must arrive in one delivery. */
+      "not-divisible",
+      /** A truck the plan needs is stuck on a closed road. */
+      "stranded",
+      /** A load cannot be handed over: not at an authorised hub, or it cannot get there. */
+      "no-handover",
     ]),
     message: z.string().min(1),
     /** For a closed road: the minute it reopens, for the page to show as a time. */
@@ -299,6 +309,22 @@ export const RerouteSchema = z
      */
     destinationId: id.optional(),
     receiveAs: z.enum(["available", "stored"]).optional(),
+    /**
+     * A stop on the new route where another shipment's load is handed over
+     * to this truck: it leaves the hub (route[edgeIndex] starts there) no
+     * earlier than `minute`, and no earlier than `minutes` after both it and
+     * shipment fromShipmentId have arrived.
+     */
+    handover: z
+      .object({
+        hubId: id,
+        edgeIndex: z.number().int().nonnegative(),
+        fromShipmentId: id,
+        minutes: z.number().int().nonnegative(),
+        minute: z.number().nonnegative(),
+      })
+      .strict()
+      .optional(),
   })
   .strict();
 export type Reroute = z.infer<typeof RerouteSchema>;
@@ -330,6 +356,11 @@ export const NewShipmentSchema = z
     vehicleId: id,
     route: z.array(id).min(1).max(32),
     departMinute: z.number().int().nonnegative(),
+    /** Units handed over at the origin hub and carried on another shipment's trip. */
+    handoff: z
+      .object({ fromShipmentId: id, carrierShipmentId: id })
+      .strict()
+      .optional(),
   })
   .strict();
 export type NewShipment = z.infer<typeof NewShipmentSchema>;
@@ -337,7 +368,11 @@ export type NewShipment = z.infer<typeof NewShipmentSchema>;
 export const OptionArrivalSchema = z
   .object({
     orderId: id,
-    /** Arrival as dispatched, with no disruptions: what the plan is measured against. */
+    /**
+     * What the plan is measured against: for an order the plan recovers, its
+     * arrival as dispatched with no disruptions; for another order the plan
+     * only passes by (a passing truck's own load), its arrival without the plan.
+     */
     plannedEta: z.number().int().nonnegative(),
     eta: z.number().int().nonnegative(),
     minutesLate: z.number().int().nonnegative(),
@@ -351,40 +386,135 @@ export type OptionArrival = z.infer<typeof OptionArrivalSchema>;
  * dispatcher can check: the diverted load is unloaded and stored at one
  * warehouse, and another warehouse sends equivalent units to the customer.
  */
-export const SubstitutionSchema = z
+const StorageStepSchema = z
   .object({
-    storage: z
+    warehouseId: id,
+    shipmentId: id,
+    vehicleId: id,
+    units: z.number().int().positive(),
+    /** The truck reaches the warehouse. */
+    arriveMinute: z.number().int().nonnegative(),
+    /** Unloading starts: on arrival, or when receiving opens. */
+    unloadStartMinute: z.number().int().nonnegative(),
+    unloadMinutes: z.number().int().nonnegative(),
+    storedDays: z.number().int().positive(),
+    /** What happens to the stored units afterwards, in plain words. */
+    disposition: z.string().min(1),
+  })
+  .strict();
+
+const SupplyStepSchema = z
+  .object({
+    warehouseId: id,
+    /** Null when the warehouse has no free truck (the plan is then ruled out). */
+    vehicleId: id.nullable(),
+    units: z.number().int().positive(),
+    loadStartMinute: z.number().int().nonnegative(),
+    loadMinutes: z.number().int().nonnegative(),
+    departMinute: z.number().int().nonnegative(),
+    arriveMinute: z.number().int().nonnegative(),
+    route: z.array(id).min(1).max(32),
+  })
+  .strict();
+export type SupplyStep = z.infer<typeof SupplyStepSchema>;
+
+export const SubstitutionSchema = z
+  .object({ storage: StorageStepSchema, supply: SupplyStepSchema })
+  .strict();
+export type Substitution = z.infer<typeof SubstitutionSchema>;
+
+/**
+ * A split delivery: the delayed load is stored as in a substitution, and two
+ * warehouses each send part of the order on their own free trucks.
+ */
+export const SplitSchema = z
+  .object({
+    storage: StorageStepSchema,
+    supplies: z.array(SupplyStepSchema).min(2).max(2),
+  })
+  .strict();
+export type Split = z.infer<typeof SplitSchema>;
+
+/**
+ * A passing-truck pickup: the delayed truck takes its load to a hub, where
+ * a truck already on its way elsewhere collects it, delivers it to the
+ * customer and then carries on to its own destination.
+ */
+export const PickupSchema = z
+  .object({
+    hubId: id,
+    cargo: z
       .object({
-        warehouseId: id,
         shipmentId: id,
         vehicleId: id,
         units: z.number().int().positive(),
-        /** The truck reaches the warehouse. */
+        /** The delayed truck reaches the hub. */
         arriveMinute: z.number().int().nonnegative(),
-        /** Unloading starts: on arrival, or when receiving opens. */
-        unloadStartMinute: z.number().int().nonnegative(),
-        unloadMinutes: z.number().int().nonnegative(),
-        storedDays: z.number().int().positive(),
-        /** What happens to the stored units afterwards, in plain words. */
-        disposition: z.string().min(1),
       })
       .strict(),
-    supply: z
+    carrier: z
       .object({
-        warehouseId: id,
-        /** Null when the warehouse has no free truck (the plan is then ruled out). */
-        vehicleId: id.nullable(),
+        shipmentId: id,
+        vehicleId: id,
+        /** The passing truck's own order, when its load is for a customer. */
+        orderId: id.optional(),
+        destinationId: id,
         units: z.number().int().positive(),
-        loadStartMinute: z.number().int().nonnegative(),
-        loadMinutes: z.number().int().nonnegative(),
-        departMinute: z.number().int().nonnegative(),
+        arriveHubMinute: z.number().int().nonnegative(),
+        /** Arrival at its own destination without the plan, and with it. */
+        plannedArriveMinute: z.number().int().nonnegative(),
         arriveMinute: z.number().int().nonnegative(),
-        route: z.array(id).min(1).max(32),
       })
       .strict(),
+    /** Moving the load across: it starts once both trucks are at the hub. */
+    transfer: z
+      .object({
+        startMinute: z.number().int().nonnegative(),
+        unloadMinutes: z.number().int().nonnegative(),
+        loadMinutes: z.number().int().nonnegative(),
+        endMinute: z.number().int().nonnegative(),
+      })
+      .strict(),
+    /** The picked-up load reaches the customer. */
+    deliverMinute: z.number().int().nonnegative(),
+    /** What the passing truck carries on each part of its new trip. */
+    legs: z
+      .array(
+        z
+          .object({
+            fromId: id,
+            toId: id,
+            units: z.number().int().nonnegative(),
+            grams: z.number().int().nonnegative(),
+            litres: z.number().int().nonnegative(),
+          })
+          .strict(),
+      )
+      .min(1),
+    capacityGrams: z.number().int().positive(),
+    capacityLitres: z.number().int().positive(),
   })
   .strict();
-export type Substitution = z.infer<typeof SubstitutionSchema>;
+export type Pickup = z.infer<typeof PickupSchema>;
+
+/**
+ * Something the dispatcher must accept explicitly before the plan can be
+ * approved: another order with a soft deadline would arrive late. Its
+ * penalty is already in the plan's costs.
+ */
+export const ApprovalSchema = z
+  .object({
+    code: z.literal("soft-deadline"),
+    orderId: id,
+    /** Minutes past the deadline with the plan. */
+    minutesLate: z.number().int().positive(),
+    /** Minutes the plan adds to that lateness. */
+    addedMinutes: z.number().int().positive(),
+    penaltyPaise: z.number().int().nonnegative(),
+    message: z.string().min(1),
+  })
+  .strict();
+export type Approval = z.infer<typeof ApprovalSchema>;
 
 export const RecoveryOptionSchema = z
   .object({
@@ -414,6 +544,12 @@ export const RecoveryOptionSchema = z
     warnings: z.array(z.string()),
     /** For a warehouse substitution: where the load is stored and who supplies the order. */
     substitution: SubstitutionSchema.optional(),
+    /** For a split delivery: where the load is stored and the two supplies. */
+    split: SplitSchema.optional(),
+    /** For a passing-truck pickup: the handover, the trip and the load on each leg. */
+    pickup: PickupSchema.optional(),
+    /** What must be accepted explicitly before approval; empty for most plans. */
+    approvals: z.array(ApprovalSchema),
   })
   .strict();
 export type RecoveryOption = z.infer<typeof RecoveryOptionSchema>;
@@ -440,6 +576,12 @@ export const RecoveryComparisonSchema = z
     ),
     /** Alternative routes found before the best were kept. */
     routesConsidered: z.number().int().nonnegative(),
+    /** Kinds of plan that were checked and do not apply here, and why, in plain words. */
+    notOffered: z.array(
+      z
+        .object({ strategy: StrategySchema, reason: z.string().min(1) })
+        .strict(),
+    ),
   })
   .strict();
 export type RecoveryComparison = z.infer<typeof RecoveryComparisonSchema>;
@@ -531,7 +673,8 @@ export const PlanPreviewSchema = z
           destinationId: id,
           units: z.number().int().positive(),
           minute: z.number().int().nonnegative(),
-          receiveAs: z.enum(["available", "stored", "customer"]),
+          /** handed-over: the load reached a hub, where another truck takes it on. */
+          receiveAs: z.enum(["available", "stored", "customer", "handed-over"]),
         })
         .strict(),
     ),

@@ -30,6 +30,7 @@ export interface Violation {
     | "route-invalid"
     | "shipment-state"
     | "vehicle-route-conflict"
+    | "handoff-invalid"
     | "disruption-invalid";
   message: string;
 }
@@ -179,6 +180,60 @@ export function validateNetwork(s: NetworkSnapshot): Violation[] {
       add("unknown-reference", `Order ${o.id}: unknown SKU ${o.skuId}`);
   }
 
+  // Handovers: a load that ends at a hub is taken on by exactly one shipment
+  // that starts there, with the same units, on a trip of the same vehicle.
+  const shipmentsById = new Map(s.shipments.map((x) => [x.id, x]));
+  const successors = new Map<string, string[]>();
+  for (const y of s.shipments) {
+    if (!y.handoff) continue;
+    const from = shipmentsById.get(y.handoff.fromShipmentId);
+    const carrier = shipmentsById.get(y.handoff.carrierShipmentId);
+    successors.set(y.handoff.fromShipmentId, [
+      ...(successors.get(y.handoff.fromShipmentId) ?? []),
+      y.id,
+    ]);
+    if (locations.get(y.originId)?.kind !== "hub") {
+      add(
+        "handoff-invalid",
+        `Shipment ${y.id} is handed over at ${y.originId}, which is not a hub`,
+      );
+    }
+    if (!from) {
+      add(
+        "handoff-invalid",
+        `Shipment ${y.id} takes over unknown shipment ${y.handoff.fromShipmentId}`,
+      );
+    } else if (
+      from.destinationId !== y.originId ||
+      from.skuId !== y.skuId ||
+      from.quantity !== y.quantity
+    ) {
+      add(
+        "handoff-invalid",
+        `Shipment ${y.id} does not take over the whole of ${from.id} at ${y.originId}`,
+      );
+    }
+    if (!carrier || carrier.id === y.id || carrier.handoff) {
+      add(
+        "handoff-invalid",
+        `Shipment ${y.id} has no trip to ride on (${y.handoff.carrierShipmentId})`,
+      );
+    } else if (carrier.vehicleId !== y.vehicleId) {
+      add(
+        "handoff-invalid",
+        `Shipment ${y.id} is on ${y.vehicleId}, but ${carrier.id} is on ${carrier.vehicleId}`,
+      );
+    }
+  }
+  for (const [fromId, ys] of successors) {
+    if (ys.length > 1) {
+      add(
+        "handoff-invalid",
+        `Shipment ${fromId} is handed over to ${ys.length} shipments`,
+      );
+    }
+  }
+
   // Shipments: references, SKU agreement, per-order totals, vehicle loads, reservations.
   const shippedPerOrder = new Map<string, number>();
   const load = new Map<string, { grams: number; litres: number }>();
@@ -189,11 +244,13 @@ export function validateNetwork(s: NetworkSnapshot): Violation[] {
     const vehicle = vehicles.get(x.vehicleId);
     if (x.orderId !== undefined && !order)
       add("unknown-reference", `Shipment ${x.id}: unknown order ${x.orderId}`);
-    // A shipment with no order is a transfer, and only a warehouse receives one.
+    // A shipment with no order is a transfer, and only a warehouse receives
+    // one, or a hub where the load is handed over to another truck.
+    const handedOn = successors.has(x.id);
     if (x.orderId === undefined) {
       requireKind(
         x.destinationId,
-        ["warehouse"],
+        handedOn ? ["hub"] : ["warehouse"],
         `Transfer ${x.id} destination`,
       );
     }
@@ -207,7 +264,7 @@ export function validateNetwork(s: NetworkSnapshot): Violation[] {
     requireKind(x.originId, ["warehouse", "hub"], `Shipment ${x.id} origin`);
     requireKind(
       x.destinationId,
-      ["customer", "warehouse"],
+      handedOn ? ["hub"] : ["customer", "warehouse"],
       `Shipment ${x.id} destination`,
     );
     if ((x.status === "delivered") !== (x.deliveredMinute !== undefined)) {
@@ -249,7 +306,8 @@ export function validateNetwork(s: NetworkSnapshot): Violation[] {
       l.litres += x.quantity * sku.unitVolumeLitres;
       load.set(x.vehicleId, l);
     }
-    if (x.status === "planned") {
+    // A handed-over load is not held in stock at the hub: it comes off a truck.
+    if (x.status === "planned" && !x.handoff) {
       const key = `${x.originId}/${x.skuId}`;
       plannedFrom.set(key, (plannedFrom.get(key) ?? 0) + x.quantity);
     }
@@ -258,7 +316,8 @@ export function validateNetwork(s: NetworkSnapshot): Violation[] {
   // A vehicle is in one place: everything it carries follows one route and departure.
   const moving = new Map<string, string>();
   for (const x of s.shipments) {
-    if (x.status !== "in-transit") continue;
+    // A handed-over load's timing is its carrier's trip by construction.
+    if (x.status !== "in-transit" || x.handoff) continue;
     const trip = `${x.departMinute}:${x.originId}:${x.route.join(",")}`;
     const seen = moving.get(x.vehicleId);
     if (seen === undefined) moving.set(x.vehicleId, trip);
@@ -332,9 +391,37 @@ export function validateNetwork(s: NetworkSnapshot): Violation[] {
  * Per-SKU totals. In-transit and delivered come from shipments, so nothing is
  * counted twice. A shipment delivered to a warehouse is already in that
  * warehouse's stock, so it is not counted again as delivered.
+ *
+ * A load handed over at a hub is one set of units on two shipments: it counts
+ * as in transit on the first (on the road, at the hub, then on the second
+ * truck) until the second delivers it, and then as the second's delivery.
  */
 export function summarizeInventory(s: NetworkSnapshot): InventorySummary[] {
   const warehouseIds = new Set(s.warehouses.map((w) => w.locationId));
+  const handedTo = new Map(
+    s.shipments
+      .filter((y) => y.handoff)
+      .map((y) => [y.handoff!.fromShipmentId, y]),
+  );
+  type X = NetworkSnapshot["shipments"][number];
+  const counted = (x: X): "in-transit" | "delivered" | null => {
+    const next = handedTo.get(x.id);
+    if (next) {
+      // Units still at the origin are reserved stock, not in transit.
+      if (x.status === "planned" || next.status === "delivered") return null;
+      return "in-transit";
+    }
+    if (x.handoff) {
+      return x.status === "delivered" && !warehouseIds.has(x.destinationId)
+        ? "delivered"
+        : null;
+    }
+    if (x.status === "in-transit") return "in-transit";
+    if (x.status === "delivered" && !warehouseIds.has(x.destinationId)) {
+      return "delivered";
+    }
+    return null;
+  };
   return s.skus.map((sku) => {
     const rows = s.stock.filter((r) => r.skuId === sku.id);
     const sum = (f: (r: (typeof rows)[number]) => number) =>
@@ -344,12 +431,10 @@ export function summarizeInventory(s: NetworkSnapshot): InventorySummary[] {
     const reserved = sum((r) => r.reserved);
     const stored = sum((r) => r.stored);
     const inTransit = moving
-      .filter((x) => x.status === "in-transit")
+      .filter((x) => counted(x) === "in-transit")
       .reduce((n, x) => n + x.quantity, 0);
     const delivered = moving
-      .filter(
-        (x) => x.status === "delivered" && !warehouseIds.has(x.destinationId),
-      )
+      .filter((x) => counted(x) === "delivered")
       .reduce((n, x) => n + x.quantity, 0);
     return {
       skuId: sku.id,

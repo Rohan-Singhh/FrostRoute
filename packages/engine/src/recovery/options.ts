@@ -10,14 +10,15 @@ import type {
 import { orderImpacts } from "../disruption";
 import {
   NO_CHANGE,
-  compareOptions,
   priceQuantities,
   tollDelta,
   totalOf,
   type PlanQuantities,
 } from "./cost";
-import { rejectionsFor } from "./feasibility";
+import { deadlineApprovals, rejectionsFor } from "./feasibility";
+import { compareOptions, rankOrder } from "./rank";
 import {
+  nodeName,
   orderArrival,
   routeMetres,
   tripStart,
@@ -27,6 +28,8 @@ import {
 import { waitPlan } from "./strategies/wait";
 import { detourPlans } from "./strategies/detour";
 import { substitutePlans } from "./strategies/substitute";
+import { MAX_PICKUPS, pickupPlans } from "./strategies/pickup";
+import { MAX_SPLITS, splitPlans } from "./strategies/split";
 
 /**
  * Costed recovery options for orders at risk. Pure: the same snapshot,
@@ -50,7 +53,7 @@ export const MAX_DETOURS = 3;
 /** A plan before pricing: what it changes and the quantities it costs. */
 export type OptionDraft = Omit<
   RecoveryOption,
-  "costs" | "totalPaise" | "partial" | "feasible" | "rejections"
+  "costs" | "totalPaise" | "partial" | "feasible" | "rejections" | "approvals"
 > & {
   quantities: PlanQuantities;
   /** Reasons found while building the plan that its changes cannot show (no truck to name, say). */
@@ -72,6 +75,7 @@ export function priceDraft(
     ...totalOf(costs),
     feasible: rejections.length === 0,
     rejections,
+    approvals: deadlineApprovals(s, ctx.rates, plan),
   };
 }
 
@@ -137,18 +141,42 @@ export function priceRoutePlan(
   });
 }
 
+/** Kinds of plan checked that do not apply, with the reason. */
+export type NotOffered = RecoveryComparison["notOffered"];
+
 /**
- * Wait, the cheapest feasible detours and (with warehouse operations given)
- * every warehouse substitution for one shipment at a minute.
+ * Wait, the cheapest feasible detours and, with warehouse operations given,
+ * every warehouse substitution, the best passing-truck pickups and (when no
+ * single warehouse can supply the load) the best splits across two
+ * warehouses, for one shipment at a minute.
  */
 export function shipmentOptions(
   s: NetworkSnapshot,
   shipmentId: string,
   minute: number,
   ctx: RecoveryContext,
-): { options: RecoveryOption[]; routesConsidered: number } {
+): {
+  options: RecoveryOption[];
+  routesConsidered: number;
+  notOffered: NotOffered;
+} {
   const start = tripStart(s, shipmentId, minute);
-  if (!start) return { options: [], routesConsidered: 0 };
+  if (!start) return { options: [], routesConsidered: 0, notOffered: [] };
+  // A load handed over at a hub rides on another truck's trip; it is not
+  // re-planned on its own.
+  if (start.shipment.handoff) {
+    return {
+      options: [],
+      routesConsidered: 0,
+      notOffered: [
+        {
+          strategy: "detour",
+          reason:
+            "This load is already on another truck's trip after a handover, so it is not re-planned on its own.",
+        },
+      ],
+    };
+  }
   const wait = priceRoutePlan(s, ctx, start, waitPlan(s, start));
   const { plans } = detourPlans(s, start);
   const detours = plans
@@ -161,14 +189,44 @@ export function shipmentOptions(
         a.id.localeCompare(b.id),
     )
     .slice(0, MAX_DETOURS);
-  const substitutes = ctx.ops
-    ? substitutePlans(s, start, minute, { ...ctx, ops: ctx.ops }).map((d) =>
-        priceDraft(s, ctx, d),
-      )
-    : [];
+  const notOffered: NotOffered = [];
+  const best = (drafts: OptionDraft[], most: number) =>
+    drafts
+      .map((d) => priceDraft(s, ctx, d))
+      .sort(rankOrder)
+      .slice(0, most);
+  let substitutes: RecoveryOption[] = [];
+  let pickups: RecoveryOption[] = [];
+  let splits: RecoveryOption[] = [];
+  if (ctx.ops) {
+    const withOps = { ...ctx, ops: ctx.ops };
+    substitutes = substitutePlans(s, start, minute, withOps).map((d) =>
+      priceDraft(s, ctx, d),
+    );
+    const pickup = pickupPlans(s, start, minute, withOps);
+    pickups = best(pickup.drafts, MAX_PICKUPS);
+    if (pickup.reason) {
+      notOffered.push({ strategy: "pickup", reason: pickup.reason });
+    }
+    // A split only helps when no single warehouse can send the whole load.
+    const whole = substitutes.find((o) => o.feasible);
+    if (whole) {
+      notOffered.push({
+        strategy: "split",
+        reason: `${nodeName(s, whole.substitution!.supply.warehouseId)} can send the whole load, so the order is not split.`,
+      });
+    } else {
+      const split = splitPlans(s, start, minute, withOps);
+      splits = best(split.drafts, MAX_SPLITS);
+      if (split.reason) {
+        notOffered.push({ strategy: "split", reason: split.reason });
+      }
+    }
+  }
   return {
-    options: [wait, ...detours, ...substitutes],
+    options: [wait, ...detours, ...substitutes, ...pickups, ...splits],
     routesConsidered: plans.length,
+    notOffered,
   };
 }
 
@@ -180,15 +238,25 @@ export function orderRecovery(
   ctx: RecoveryContext,
 ): RecoveryComparison | null {
   const options: RecoveryOption[] = [];
+  const notOffered: NotOffered = [];
   let considered = 0;
   for (const x of s.shipments) {
     if (x.orderId !== orderId || x.status === "delivered") continue;
     const found = shipmentOptions(s, x.id, minute, ctx);
     options.push(...found.options);
     considered += found.routesConsidered;
+    for (const n of found.notOffered) {
+      if (
+        !notOffered.some(
+          (o) => o.strategy === n.strategy && o.reason === n.reason,
+        )
+      ) {
+        notOffered.push(n);
+      }
+    }
   }
   return options.length
-    ? compareOptions(orderId, minute, options, considered)
+    ? compareOptions(orderId, minute, options, considered, notOffered)
     : null;
 }
 
