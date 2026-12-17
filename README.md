@@ -44,7 +44,7 @@ Commands that take flags are run with `node scripts/<name>.ts --flag value`. Win
    npm run seed
    npm run smoke
    ```
-3. **Host the site.** In the Amplify console choose _Create new app → GitHub_, pick this repository and `main`. Amplify reads `amplify.yml`. Under _Advanced settings_ add the environment variable `VITE_API_URL` = the API URL from step 1, then deploy. The build fails on purpose if the variable is missing.
+3. **Host the site.** Put the API URL from step 1 in `apps/web/.env.production` and push. In the Amplify console choose _Deploy from Git → GitHub_, pick this repository and `main`, root directory `./`, install `npm ci`, build `npm run build`, output directory `apps/web/dist`.
 4. **Allow the hosted origin in CORS** using the Amplify domain, e.g. `https://main.d1234abcd.amplifyapp.com`:
    ```sh
    node scripts/deploy.ts --web-origin https://main.d1234abcd.amplifyapp.com
@@ -66,6 +66,6 @@ Then delete the Amplify app in the console. The table and logs are removed with 
 
 ## Configuration
 
-`VITE_API_URL` points the site at a deployed API. Locally, leave it empty to use the dev server, or set it in `apps/web/.env.local` to call AWS from `npm run dev` (CORS allows `http://localhost:5173`). Never put credentials in `VITE_` variables: they are bundled into public JavaScript.
+`VITE_API_URL` is the API the site calls. Production builds read it from `apps/web/.env.production`, which holds the deployed API URL; it is public, not a secret, and keeping it in the repository makes every build reach the API regardless of hosting settings. A `VITE_API_URL` set in the build environment overrides it. `npm run dev` ignores that file and uses the local API; to call AWS while developing, set `VITE_API_URL` in `apps/web/.env.local` (CORS allows `http://localhost:5173`). Never put credentials in `VITE_` variables: they are bundled into public JavaScript.
 
 See [architecture](docs/ARCHITECTURE.md).

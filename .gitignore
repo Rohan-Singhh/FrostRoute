@@ -5,6 +5,7 @@ coverage/
 .env
 .env.*
 !.env.example
+!apps/web/.env.production
 .aws-sam/
 *.log
 .DS_Store
