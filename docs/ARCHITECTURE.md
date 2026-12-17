@@ -80,7 +80,7 @@ One run is one DynamoDB partition, so a run is read with a single strongly consi
 - **The AWS SDK is bundled** into the Lambda instead of using the runtime's copy, so the deployed code runs the exact version the tests ran.
 - **CORS is enforced by API Gateway**, not the Lambda. API Gateway adds the CORS headers, and only for allowed origins. Because the catch-all `ANY /{proxy+}` route also matches `OPTIONS`, preflight requests do reach the Lambda, which answers `204` on API paths without reading storage; browsers cache the result for 10 minutes (`MaxAge: 600`).
 - **The cost budget excludes credits**, so it reports real usage even while free-plan credits cover the bill.
-- **The map draws our own data.** Roads, places and trucks come from the run, not from a tile service, so the map stays correct if the base-map tiles fail to load. Only the faded background map is fetched from CARTO.
+- **The map draws our own data.** Roads, places and trucks come from the run, not from a tile service, so the map stays correct if the base-map tiles fail to load. Only the faded background map is fetched, from OpenStreetMap's tile servers.
 - **The deployed build is stamped with its commit**, so `/health` answers "which code is running" directly. The version record answers a different question: which data was seeded.
 
 ## Next checkpoints

@@ -20,6 +20,6 @@ What the demo takes as given, and where a number came from. Everything here is s
 
 ## Map
 
-- The faded background map is CARTO's `light_all` raster basemap, built from OpenStreetMap data, shown with the attribution both require. It is a public service with its own terms; check them before any commercial use.
+- The faded background map is OpenStreetMap's standard tile layer, greyed out and shown with its attribution. The OpenStreetMap Foundation's tile policy allows light use like this demo with attribution; heavier use would need a tile provider or self-hosted tiles.
 - If the background fails to load, the page says so and the map still shows the roads, places and trucks, which come from the run itself.
 - MapLibre GL JS (BSD-3-Clause) draws the map. It needs WebGL; without it, the page says so and the tables show the same state.

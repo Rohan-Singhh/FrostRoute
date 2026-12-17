@@ -69,16 +69,15 @@ export default function RunMap({
           style: {
             version: 8,
             sources: {
+              // OpenStreetMap's standard tiles: no key, attribution required,
+              // light use only (https://operations.osmfoundation.org/policies/tiles/).
               basemap: {
                 type: "raster",
-                tiles: ["a", "b", "c", "d"].map(
-                  (sub) =>
-                    `https://${sub}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}.png`,
-                ),
+                tiles: ["https://tile.openstreetmap.org/{z}/{x}/{y}.png"],
                 tileSize: 256,
-                maxzoom: 18,
+                maxzoom: 19,
                 attribution:
-                  '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors © <a href="https://carto.com/attributions">CARTO</a>',
+                  '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
               },
             },
             layers: [
@@ -91,7 +90,12 @@ export default function RunMap({
                 id: "basemap",
                 type: "raster",
                 source: "basemap",
-                paint: { "raster-opacity": 0.75 },
+                // Greyed and faded so FrostRoute's own roads and trucks stand out.
+                paint: {
+                  "raster-opacity": 0.55,
+                  "raster-saturation": -0.85,
+                  "raster-contrast": -0.15,
+                },
               },
             ],
           },
