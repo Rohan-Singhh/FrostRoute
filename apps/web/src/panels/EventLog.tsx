@@ -52,23 +52,34 @@ export function EventLog({
       : "Fog reported (cleared by a later reset)";
   };
 
+  const approved = (receiptId?: string) => {
+    const r = run.receipts.find((x) => x.receiptId === receiptId);
+    return r ? `Plan approved: ${r.title}` : "Plan approved";
+  };
+  const competing = (e: { units?: number; locationId?: string }) =>
+    `Another customer's order (outside this network) set aside ${e.units ?? "some"} units at ${name.get(e.locationId ?? "") ?? e.locationId}`;
+
   const lines: Line[] = [
     ...run.events.map((e) => ({
       key: `s${e.seq}`,
       minute: e.minute,
-      simulated: e.kind === "fog",
+      simulated: e.kind === "fog" || e.kind === "competing-order",
       text:
         e.kind === "departed" || e.kind === "arrived"
           ? movement(e)
           : e.kind === "fog"
             ? fog(e.disruptionId)
-            : e.kind === "speed"
-              ? `Speed set to ${e.speed} min/s`
-              : e.kind === "reset"
-                ? "Run reset to the starting state"
-                : e.kind === "play"
-                  ? "Clock started"
-                  : "Clock paused",
+            : e.kind === "approved"
+              ? approved(e.receiptId)
+              : e.kind === "competing-order"
+                ? competing(e)
+                : e.kind === "speed"
+                  ? `Speed set to ${e.speed} min/s`
+                  : e.kind === "reset"
+                    ? "Run reset to the starting state"
+                    : e.kind === "play"
+                      ? "Clock started"
+                      : "Clock paused",
     })),
     ...pending.map((e, i) => ({
       key: `p${i}`,

@@ -6,6 +6,7 @@ import {
 } from "node:crypto";
 import {
   ClockCommandSchema,
+  CompetingOrderRequestSchema,
   CreateRunRequestSchema,
   CreatedRunSchema,
   DEFAULT_SIM_SPEED,
@@ -15,6 +16,7 @@ import {
   RUN_TOKEN_HEADER,
   RunViewSchema,
   type ClockCommand,
+  type CompetingOrderRequest,
   type Disruption,
   type FogEventRequest,
   type RunEvent,
@@ -57,7 +59,11 @@ export type ErrorFn = (
     | "forbidden"
     | "not-found"
     | "conflict"
-    | "run-limit",
+    | "run-limit"
+    | "plan-expired"
+    | "plan-rejected"
+    | "needs-approval"
+    | "key-reused",
   message: string,
 ) => RouteResult;
 
@@ -88,6 +94,7 @@ export function toRunView(run: StoredRun, now: Date): RunView {
     snapshot,
     inventory: summarizeInventory(snapshot),
     events: run.events.slice(-VIEW_EVENTS),
+    receipts: run.receipts ?? [],
   });
 }
 
@@ -344,6 +351,7 @@ export function applyCommand(
       },
       snapshot: fixture.snapshot,
       events: [...previous.events, reset],
+      ...keptReceipts(previous),
     };
   }
 
@@ -379,13 +387,18 @@ export function applyCommand(
     },
     snapshot,
     events: [...previous.events, ...events],
+    ...keptReceipts(previous),
   };
 }
 
-type Recorder = (e: Omit<RunEvent, "seq" | "at">) => RunEvent;
+/** Receipts are history: every state change keeps them, as storage does. */
+const keptReceipts = (run: StoredRun) =>
+  run.receipts ? { receipts: run.receipts } : {};
+
+export type Recorder = (e: Omit<RunEvent, "seq" | "at">) => RunEvent;
 
 /** Settles movement up to a minute, so stored state matches what every client saw. */
-function settle(previous: StoredRun, minute: number, record: Recorder) {
+export function settle(previous: StoredRun, minute: number, record: Recorder) {
   const advanced = advanceTo(previous.snapshot, minute);
   const events = advanced.events.map((e) =>
     record({
@@ -427,6 +440,10 @@ export async function fogEvent(
 ): Promise<RouteResult> {
   const parsed = parseJson(req, error);
   if (!isJson(parsed)) return parsed as RouteResult;
+  const kind = (parsed.json as { kind?: unknown } | null)?.kind;
+  if (kind === "competing-order") {
+    return competingOrder(deps, req, runId, parsed.json, error);
+  }
   const request = FogEventRequestSchema.safeParse(parsed.json);
   if (!request.success) {
     return error(
@@ -561,5 +578,145 @@ export function applyFog(
       disruptions: [...snapshot.disruptions, disruption],
     },
     events: [...previous.events, ...events],
+    ...keptReceipts(previous),
+  };
+}
+
+/**
+ * A competing order (simulated): another customer's order, outside this
+ * network, sets units aside at a warehouse. Settles movement to now, moves
+ * the units from available to reserved and records the event, in one
+ * version-checked transaction. The units then stay reserved for that order;
+ * nothing in the network delivers them. Retrying the same event ID with the
+ * same content returns the run unchanged.
+ */
+async function competingOrder(
+  deps: RunDeps,
+  req: ApiRequest,
+  runId: string,
+  json: unknown,
+  error: ErrorFn,
+): Promise<RouteResult> {
+  const request = CompetingOrderRequestSchema.safeParse(json);
+  if (!request.success) {
+    return error(
+      400,
+      "bad-request",
+      'Send {"eventId": uuid, "kind": "competing-order", "warehouseId", "skuId", "units", "expectedVersion"}',
+    );
+  }
+  const opened = await openRun(deps, req, runId, error);
+  if ("failed" in opened) return opened.failed;
+  const previous = opened.run;
+  const now = deps.now();
+  const r = request.data;
+  const existing = previous.events.find((e) => e.eventId === r.eventId);
+  if (existing) {
+    const same =
+      existing.kind === "competing-order" &&
+      existing.locationId === r.warehouseId &&
+      existing.skuId === r.skuId &&
+      existing.units === r.units;
+    return same
+      ? { statusCode: 200, body: toRunView(previous, now) }
+      : error(
+          409,
+          "conflict",
+          "This event ID was already used for a different event",
+        );
+  }
+  if (r.expectedVersion !== previous.meta.stateVersion) {
+    return error(
+      409,
+      "conflict",
+      `The run is at version ${previous.meta.stateVersion}; reload it and try again`,
+    );
+  }
+  if (previous.meta.eventSeq >= MAX_RUN_EVENTS) {
+    return error(
+      429,
+      "run-limit",
+      "This run has reached its event limit. Reset it or start a new run.",
+    );
+  }
+  const next = applyCompetingOrder(previous, r, req.requestId, now);
+  if ("problem" in next) return error(400, "bad-request", next.problem);
+  try {
+    await deps.repo.saveRun(previous, next);
+  } catch (err) {
+    if (err instanceof ConflictError) {
+      return error(
+        409,
+        "conflict",
+        "The run changed meanwhile; reload it and try again",
+      );
+    }
+    throw err;
+  }
+  deps.logger.info({
+    msg: "competing order",
+    requestId: req.requestId,
+    runId,
+    warehouseId: r.warehouseId,
+    skuId: r.skuId,
+    units: r.units,
+    stateVersion: next.meta.stateVersion,
+  });
+  return { statusCode: 200, body: toRunView(next, now) };
+}
+
+/** The run with a competing order's units set aside, or the problem with it. */
+export function applyCompetingOrder(
+  previous: StoredRun,
+  request: CompetingOrderRequest,
+  requestId: string,
+  now: Date,
+): StoredRun | { problem: string } {
+  const { meta } = previous;
+  const minute = roundMinute(simMinuteAt(meta.clock, now.getTime()));
+  if (minute >= HORIZON_MINUTE) {
+    return { problem: "The simulated day is over. Reset the run first." };
+  }
+  const at = now.toISOString();
+  let seq = meta.eventSeq;
+  const record: Recorder = (e) => ({ seq: ++seq, at, ...e });
+  const { snapshot, events } = settle(previous, minute, record);
+  const row = snapshot.stock.find(
+    (x) => x.warehouseId === request.warehouseId && x.skuId === request.skuId,
+  );
+  const place =
+    snapshot.locations.find((l) => l.id === request.warehouseId)?.name ??
+    request.warehouseId;
+  if (!row) {
+    return { problem: `${place} does not stock ${request.skuId}` };
+  }
+  if (row.available < request.units) {
+    return {
+      problem: `${place} has only ${row.available} units on the shelf`,
+    };
+  }
+  row.available -= request.units;
+  row.reserved += request.units;
+  events.push(
+    record({
+      kind: "competing-order",
+      minute,
+      locationId: request.warehouseId,
+      skuId: request.skuId,
+      units: request.units,
+      eventId: request.eventId,
+      requestId,
+    }),
+  );
+  return {
+    meta: {
+      ...meta,
+      stateVersion: meta.stateVersion + 1,
+      settledMinute: minute,
+      eventSeq: seq,
+    },
+    snapshot,
+    events: [...previous.events, ...events],
+    ...keptReceipts(previous),
   };
 }

@@ -8,17 +8,23 @@ import {
 } from "react";
 import {
   apiBase,
+  approvePlan,
   createRun,
   fetchHealth,
   getRun,
   requestPlans,
   sendClock,
+  sendCompetingOrder,
   sendFog,
+  type ApproveResult,
   type CommandResult,
   type HealthResult,
   type PlansResult,
 } from "./api";
-import type { PenaltyOverride } from "../../../packages/contracts/src/index";
+import type {
+  PenaltyOverride,
+  PlanProposal,
+} from "../../../packages/contracts/src/index";
 import { forgetRun, loadSavedRun, saveRun, type SavedRun } from "./runStore";
 import { NetworkPanel } from "./panels/NetworkPanel";
 import { EventLog } from "./panels/EventLog";
@@ -26,9 +32,12 @@ import { FogPanel, type FogRequest } from "./panels/FogPanel";
 import { StoryPanel } from "./panels/StoryPanel";
 import {
   PlanCompare,
+  type CompetingTake,
+  type DecisionState,
   type PlanSelection,
   type PlansState,
 } from "./panels/PlanCompare";
+import { DecisionLog, type RefusedAttempt } from "./panels/DecisionLog";
 import { clockAt } from "./format";
 import { orderLines } from "./story";
 import { RunControls, type Command } from "./RunControls";
@@ -97,6 +106,12 @@ function RunScreen(props: {
   onCommand: (c: Command) => void;
   onFog: (request: FogRequest) => Promise<boolean>;
   onPlans: (penalties: PenaltyOverride[]) => Promise<PlansResult | null>;
+  onApprove: (
+    planId: string,
+    optionId: string,
+    accepted: string[],
+  ) => Promise<ApproveResult | null>;
+  onCompetingOrder: (take: CompetingTake) => Promise<boolean>;
   onNewRun: () => void;
 }) {
   const { synced } = props;
@@ -109,12 +124,20 @@ function RunScreen(props: {
     error: null,
   });
   const [selected, setSelected] = useState<PlanSelection | null>(null);
+  const [decision, setDecision] = useState<DecisionState>({
+    busy: false,
+    approved: null,
+    refused: null,
+  });
+  // Refused approvals write nothing, so only this browser remembers them.
+  const [refused, setRefused] = useState<RefusedAttempt[]>([]);
   const at = (m: number) => clockAt(m, run.clockStartLabel);
   const lines = orderLines(live.snapshot, live.impacts);
   const what = (id: string) => lines.find((l) => l.orderId === id)?.what ?? id;
 
   async function compare(penalties: PenaltyOverride[]) {
     setPlans((p) => ({ ...p, busy: true, error: null }));
+    setDecision({ busy: false, approved: null, refused: null });
     const result = await props.onPlans(penalties);
     if (result?.kind === "plans") {
       const first = result.proposal.orders[0]?.comparison;
@@ -129,6 +152,61 @@ function RunScreen(props: {
       setPlans((p) => ({
         ...p,
         busy: false,
+        error: result && "detail" in result ? result.detail : null,
+      }));
+    }
+  }
+
+  /** Shows a proposal with its best plan picked, so the map previews it. */
+  function show(proposal: PlanProposal, orderId?: string) {
+    const c =
+      proposal.orders.find((o) => o.comparison.orderId === orderId)
+        ?.comparison ?? proposal.orders[0]?.comparison;
+    setPlans({ proposal, busy: false, error: null });
+    setSelected(
+      c?.recommendedId
+        ? { orderId: c.orderId, optionId: c.recommendedId }
+        : null,
+    );
+  }
+
+  async function approve(optionId: string, accepted: string[]) {
+    const proposal = plans.proposal;
+    if (!proposal) return;
+    const option = proposal.orders
+      .flatMap((o) => o.comparison.options)
+      .find((o) => o.id === optionId);
+    setDecision((d) => ({ ...d, busy: true }));
+    const result = await props.onApprove(proposal.planId, optionId, accepted);
+    if (result?.kind === "approved") {
+      setPlans({ proposal: null, busy: false, error: null });
+      setSelected(null);
+      setDecision({
+        busy: false,
+        approved: result.result.receipt,
+        refused: null,
+      });
+    } else if (result?.kind === "refused") {
+      const r = result.refusal;
+      const attempt: RefusedAttempt = {
+        key: r.requestId,
+        minute,
+        title: option?.title ?? optionId,
+        requestId: r.requestId,
+        message: r.error.message,
+        reasons: r.reasons,
+      };
+      setRefused((list) => [...list, attempt]);
+      if (r.fresh) show(r.fresh, option?.orderIds[0]);
+      setDecision({
+        busy: false,
+        approved: null,
+        refused: { ...attempt, freshMinute: r.fresh?.minute ?? null },
+      });
+    } else {
+      setDecision((d) => ({ ...d, busy: false }));
+      setPlans((p) => ({
+        ...p,
         error: result && "detail" in result ? result.detail : null,
       }));
     }
@@ -210,6 +288,12 @@ function RunScreen(props: {
               onCompare={(penalties) => void compare(penalties)}
               what={what}
               at={at}
+              decision={decision}
+              runBusy={props.busy}
+              onApprove={(optionId, accepted) =>
+                void approve(optionId, accepted)
+              }
+              onCompetingOrder={(take) => void props.onCompetingOrder(take)}
             />
           }
         />
@@ -236,6 +320,13 @@ function RunScreen(props: {
           />
         </Suspense>
         <EventLog run={run} live={live.snapshot} pending={live.pending} />
+        <DecisionLog
+          run={run}
+          s={live.snapshot}
+          refused={refused}
+          what={what}
+          at={at}
+        />
         <Fold
           testId="network-details"
           title="Network details: stock ledger, warehouses, trucks, orders and shipments"
@@ -347,6 +438,57 @@ export default function App() {
     return result;
   }
 
+  /**
+   * Approves one plan of a stored proposal. A new idempotency key per click;
+   * if the request may not have reached the server, it is sent once more
+   * with the same key, which the server applies at most once.
+   */
+  async function approve(
+    planId: string,
+    optionId: string,
+    accepted: string[],
+  ): Promise<ApproveResult | null> {
+    if (state.kind !== "ready") return null;
+    const body = {
+      idempotencyKey: crypto.randomUUID(),
+      optionId,
+      expectedVersion: state.synced.run.stateVersion,
+      ...(accepted.length ? { acceptedApprovals: accepted } : {}),
+    };
+    const send = () =>
+      approvePlan(state.saved.runId, state.saved.token, planId, body);
+    let result = await send();
+    if (result.kind === "network") result = await send();
+    if (result.kind === "approved") {
+      setState({
+        ...state,
+        synced: sync(result.result.run),
+        notice: undefined,
+      });
+    } else if (result.kind === "refused" && result.refusal.run) {
+      setState({
+        ...state,
+        synced: sync(result.refusal.run),
+        notice: undefined,
+      });
+    } else if (result.kind === "gone") {
+      forgetRun();
+      setState({ kind: "none", notice: result.detail });
+    }
+    return result;
+  }
+
+  /** The conflict demo: a simulated order from another customer takes stock first. */
+  const competingOrder = (take: CompetingTake) =>
+    change((saved, expectedVersion) =>
+      sendCompetingOrder(saved.runId, saved.token, {
+        eventId: crypto.randomUUID(),
+        kind: "competing-order",
+        ...take,
+        expectedVersion,
+      }),
+    );
+
   const addFog = (request: FogRequest) =>
     change((saved, expectedVersion) =>
       sendFog(saved.runId, saved.token, { ...request, expectedVersion }),
@@ -407,6 +549,8 @@ export default function App() {
           onCommand={(c) => void command(c)}
           onFog={addFog}
           onPlans={plans}
+          onApprove={approve}
+          onCompetingOrder={competingOrder}
           onNewRun={() => {
             forgetRun();
             void startRun();

@@ -3,6 +3,7 @@ import {
   type ApiError,
 } from "../../../packages/contracts/src/index";
 import { getHealth } from "./routes/health";
+import { approvePlan } from "./routes/approve";
 import { createPlans } from "./routes/plans";
 import {
   DEFAULT_RUNS_PER_DAY,
@@ -106,6 +107,13 @@ export function createApi(deps: {
       methods: {
         POST: (req, [runId], error) =>
           createPlans(runDeps, req, runId ?? "", error),
+      },
+    },
+    {
+      pattern: /^\/runs\/([^/]+)\/plans\/([^/]+)\/approve$/,
+      methods: {
+        POST: (req, [runId, planId], error) =>
+          approvePlan(runDeps, req, runId ?? "", planId ?? "", error),
       },
     },
     {

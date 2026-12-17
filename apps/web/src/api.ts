@@ -1,5 +1,11 @@
 import {
   ApiErrorSchema,
+  ApprovalRefusalSchema,
+  ApprovalResultSchema,
+  type ApprovalRefusal,
+  type ApprovalResult,
+  type ApproveRequest,
+  type CompetingOrderRequest,
   type ClockCommand,
   CreatedRunSchema,
   type FogEventRequest,
@@ -131,6 +137,13 @@ export const sendClock = (
 export const sendFog = (runId: string, token: string, event: FogEventRequest) =>
   postToRun(runId, token, "events", event);
 
+/** POST /runs/{id}/events with a simulated competing order. Resending the same eventId is safe. */
+export const sendCompetingOrder = (
+  runId: string,
+  token: string,
+  event: CompetingOrderRequest,
+) => postToRun(runId, token, "events", event);
+
 async function postToRun(
   runId: string,
   token: string,
@@ -214,4 +227,73 @@ export async function requestPlans(
       detail: error instanceof Error ? error.message : "Network error",
     };
   }
+}
+
+export type ApproveResult =
+  | { kind: "approved"; result: ApprovalResult }
+  /** Refused (409, or 410 when the plans expired): nothing was saved. */
+  | { kind: "refused"; status: number; refusal: ApprovalRefusal }
+  | { kind: "gone"; detail: string }
+  | { kind: "error"; detail: string }
+  /** The request may not have reached the server: resend it with the same key. */
+  | { kind: "network"; detail: string };
+
+/**
+ * POST /runs/{id}/plans/{planId}/approve. The body's idempotencyKey makes a
+ * resend safe: the server returns the first result instead of approving twice.
+ */
+export async function approvePlan(
+  runId: string,
+  token: string,
+  planId: string,
+  body: ApproveRequest,
+): Promise<ApproveResult> {
+  let response: Response;
+  try {
+    response = await fetch(
+      `${apiBase}/runs/${encodeURIComponent(runId)}/plans/${encodeURIComponent(planId)}/approve`,
+      {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          [RUN_TOKEN_HEADER]: token,
+        },
+        body: JSON.stringify(body),
+      },
+    );
+  } catch (error) {
+    return {
+      kind: "network",
+      detail: error instanceof Error ? error.message : "Network error",
+    };
+  }
+  if (response.status === 409 || response.status === 410) {
+    const body: unknown = await response.json().catch(() => null);
+    const refusal = ApprovalRefusalSchema.safeParse(body);
+    if (refusal.success) {
+      return {
+        kind: "refused",
+        status: response.status,
+        refusal: refusal.data,
+      };
+    }
+    const plain = ApiErrorSchema.safeParse(body);
+    return {
+      kind: "error",
+      detail: plain.success
+        ? plain.data.error.message
+        : `HTTP ${response.status}`,
+    };
+  }
+  // A 404 here may mean only that the plan set is unknown, so the run is kept.
+  if (response.status === 403) {
+    return { kind: "gone", detail: await readError(response) };
+  }
+  if (response.status !== 200) {
+    return { kind: "error", detail: await readError(response) };
+  }
+  const parsed = ApprovalResultSchema.safeParse(await response.json());
+  return parsed.success
+    ? { kind: "approved", result: parsed.data }
+    : { kind: "error", detail: "Unexpected response" };
 }

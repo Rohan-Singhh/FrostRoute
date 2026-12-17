@@ -3,7 +3,7 @@
 ```
 Browser (Amplify Hosting)
    │  GET /health, POST /runs, GET /runs/{id}, POST /runs/{id}/clock, POST /runs/{id}/events,
-   │  POST /runs/{id}/plans
+   │  POST /runs/{id}/plans, POST /runs/{id}/plans/{planId}/approve
    │  CORS: hosted origin + localhost:5173
    ▼
 API Gateway HTTP API        throttled: 10 req/s, burst 20
@@ -21,6 +21,9 @@ DynamoDB (on demand)        PK/SK keys, TTL on expiresAt, IAM scoped to the one 
 - `apps/api/src/app.ts` — transport-neutral router. Takes `{ method, path, headers, body, requestId }`, returns status, headers and JSON. Logs one line per request with status and duration.
 - `apps/api/src/routes/runs.ts` — create and open demo runs (token issue and check, expiry, the daily run limit), apply clock commands and add fog events.
 - `apps/api/src/routes/plans.ts` — `POST /runs/{id}/plans`: checks the token and the version, settles the run to the current whole minute on a copy (never saved), ranks every plan for every order at risk with `planSet`, and stores the proposal as a `PLAN#` item, conditioned on the run still being at that version. `fixtures.ts` also holds each fixture's recovery context (rate card, road stretches, warehouse operations).
+- `apps/api/src/routes/approve.ts` — `POST /runs/{id}/plans/{planId}/approve`: replays an identical retry from its receipt, loads the stored proposal, checks expiry, the approval mark, the version and what-if penalties, settles the run to the current minute, re-checks the plan there (`recheckPlan`), applies it (`applyPlan`) and saves everything with `repo.commitPlan`. A refusal writes nothing to the run and returns the reasons, the run and a fresh proposal (`proposePlans` in `plans.ts`).
+- `apps/api/src/storage/commitPlan.ts` — the approval as one `TransactWriteItems`: `META` (version check), `PLAN#` (exists, never approved), `RECEIPT#` (key never used), then each changed stock row, shipment and vehicle conditioned on its values as read, new items on not existing, and the events. Maps a used key to `ReceiptExistsError` and any other failed condition or concurrent transaction to `ConflictError`.
+- `apps/api/src/routes/runs.ts` also takes `kind: "competing-order"` on `POST /runs/{id}/events`: a simulated order outside the network that reserves units at a warehouse (the conflict demo).
 - `apps/api/src/fixtures.ts` — the fixture allowlist. Every fixture is schema-checked and passes `validateNetwork` before a run is created from it.
 - `apps/api/src/handler.ts` — Lambda adapter. Builds the DynamoDB client once per container and uses the Lambda request ID, so the ID shown in the browser matches the log lines.
 - `apps/api/src/storage/runRepo.ts` — the storage boundary. `DynamoRunRepo` for AWS, `MemoryRunRepo` for local development and tests. Routes never import the AWS SDK. `runItems.ts` maps a run to and from its DynamoDB items.
@@ -39,12 +42,13 @@ DynamoDB (on demand)        PK/SK keys, TTL on expiresAt, IAM scoped to the one 
     - `rank.ts` — `compareOptions` and `rankOrder`: hard violations last, then fewest priority orders left undelivered today, known cost, total and worst lateness, no approval needed, the simpler plan and the plan ID. A comparison also lists the kinds of plan that do not apply (`notOffered`), with the reason. `baselineSavings` measures each plan against waiting (definitive only with no unknown cost); `dispatchReview` lists the constraints when every plan fails.
     - `proposal.ts` — `planSet(snapshot, minute, ctx, penalties)`: every order at risk, its plans (at most `MAX_PLANS_PER_ORDER`), the waiting baseline and savings, each plan's changed stops (`planStops`), stock previews for the possible plans and the review when none is possible. `withPenalties` applies what-if late penalties on a copy.
     - `feasibility.ts` also checks handovers (authorised hub, the load going there, the passing truck's trip stopping there, capacity with both loads aboard), that every order a plan touches still arrives in full and in one delivery unless divisible, and that no other order with a hard deadline is made late; `deadlineApprovals` lists the soft ones that need explicit approval.
-    - `apply.ts` — `applyPlan(snapshot, plan, ops)` returns the snapshot as at approval, or the reasons it cannot be applied; never changes its input. `previewPlan` runs it on a copy and advances both futures to the end of the day: stock now, without and with the plan, and the deliveries it makes.
+    - `apply.ts` — `applyPlan(snapshot, plan, ops)` returns the snapshot as at approval, or the reasons it cannot be applied; never changes its input. `previewPlan` runs it on a copy and advances both futures to the end of the day: stock now, without and with the plan, and the deliveries it makes. `recheckPlan(snapshot, minute, ctx, proposed)` works the order's plans out again at the approval minute and returns the fresh copy of the proposed plan, or why it no longer holds (`planSignature` compares the physical changes, ignoring times). `stockDiff` lists the stock rows two snapshots disagree on, for the receipt.
 - `packages/contracts/src/recovery.ts` — Zod schemas for the rate card, road stretches, cost lines, recovery options (with a substitution's storage and supply details), comparisons, warehouse operations, plan previews, and the plan request and proposal the API serves (`PlanRequestSchema`, `PlanProposalSchema`, `OrderPlansSchema`, `PlanStopSchema`).
 - Shipments may carry `receiveAs` (stored), `divertedFromOrderId` and `notBefore` (the truck leaves a route node no earlier than a minute, so a changed route never rewrites travel already done; a `handover` entry also holds it until a set time after both it and another shipment's load have arrived); a shipment without `orderId` is a transfer to a warehouse, or to a hub when another shipment takes it on. A shipment with `handoff` carries units handed over at its origin hub and rides on its carrier's trip: `routeTimeline` takes its timing from the carrier, and the ledger counts those units once, in transit, until it delivers them.
 - `data/scenarios/warehouse.json` — warehouse operations for substitution (unloading and loading time per unit, days stored, what happens to the stored units), each figure labelled with its basis. Schema `WarehouseOpsSchema`.
 - `data/rates.json` — the corridor's rate card, with sources. `data/road-stretches.json` — each road's named stretches and their lengths, derived from the OSRM capture for toll pricing.
 - `apps/web/src/panels/PlanCompare.tsx` — under the situation line when an order is at risk: "Compare recovery plans" asks the API for a proposal and shows its plan ID, state version, expiry and request ID, the waiting baseline, and the ranked plans as rows. Clicking a row lists what that plan changes (stops, arrivals, step-by-step times, end-of-day stock, the rupee breakdown and its saving against waiting) and previews it on the map; nothing is changed until a plan is approved. It also offers a what-if late penalty and the ranking note. `apps/web/src/plans.ts` holds its plain-language text. `panels/RecoveryPanel.tsx` keeps the shared pieces: the steps of a substitution, split or pickup, and the "How costs are worked out" note (`costs.ts` has the rate text).
+- `PlanCompare.tsx` also holds the approval controls under a possible plan: "Approve this plan" (with a checkbox for each soft-deadline lateness it needs accepted) and, for a plan that takes free stock, "Test a conflict", which sends a simulated competing order for those units. After an approval or a refusal it shows the result; a refusal brings the fresh plans in with their best plan selected. `apps/web/src/panels/DecisionLog.tsx` — below the event log: each receipt (what was approved, arrivals, stock set aside now and what moves on arrival, the cost, receipt and request IDs, the proposal's request, the version change and the item key), then approvals refused in this browser.
 - `apps/web/src/map/layers.ts` `planFeatures` — a previewed plan as its own GeoJSON source: new roads, planned roads it would leave and changed stops. The committed `routes` source is never touched by a preview.
 - `data/network.json` — the winter-corridor fixture: a fictional distributor on the Delhi–Lucknow corridor. `data/roads.json` — its OSM-based road network, and `data/scenarios/fog.json` — the fog belts a run can use. Both are generated from `data/osm/capture.json` (see [assumptions](assumptions.md)).
 - `scripts/capture-roads.ts` — captures road geometry and distance from OSRM once (`--fetch`) and derives the road files (including `data/road-stretches.json`) from the stored capture. `scripts/lib/roads.ts` holds the corridor definition, the checks and the derivation, so a test can confirm the committed files match the capture.
@@ -65,23 +69,25 @@ DynamoDB (on demand)        PK/SK keys, TTL on expiresAt, IAM scoped to the one 
 
 One run is one DynamoDB partition, so a run is read with a single strongly consistent `Query` and never mixes with another run.
 
-| PK         | SK                  | Holds                                                                 |
-| ---------- | ------------------- | --------------------------------------------------------------------- |
-| `RUN#<id>` | `META`              | Run metadata, token hash, state version, clock, network and roads     |
-| `RUN#<id>` | `VEHICLE#<id>`      | One truck                                                             |
-| `RUN#<id>` | `STOCK#<wh>#<sku>`  | Available, reserved and stored units of one SKU at one warehouse      |
-| `RUN#<id>` | `ORDER#<id>`        | One customer order                                                    |
-| `RUN#<id>` | `SHIPMENT#<id>`     | One movement of units on a truck, with its route and departure minute |
-| `RUN#<id>` | `DISRUPTION#<uuid>` | One fog event: zone, roads, time window and effect                    |
-| `RUN#<id>` | `EVENT#<seq>`       | One entry of the run's event log (clock command, departure, arrival)  |
-| `RUN#<id>` | `PLAN#<uuid>`       | One proposal of ranked plans, its state version and its expiry        |
-| `SYSTEM`   | `RUNS#<yyyy-mm-dd>` | Runs created that UTC day                                             |
+| PK         | SK                  | Holds                                                                                                    |
+| ---------- | ------------------- | -------------------------------------------------------------------------------------------------------- |
+| `RUN#<id>` | `META`              | Run metadata, token hash, state version, clock, network and roads                                        |
+| `RUN#<id>` | `VEHICLE#<id>`      | One truck                                                                                                |
+| `RUN#<id>` | `STOCK#<wh>#<sku>`  | Available, reserved and stored units of one SKU at one warehouse                                         |
+| `RUN#<id>` | `ORDER#<id>`        | One customer order                                                                                       |
+| `RUN#<id>` | `SHIPMENT#<id>`     | One movement of units on a truck, with its route and departure minute                                    |
+| `RUN#<id>` | `DISRUPTION#<uuid>` | One fog event: zone, roads, time window and effect                                                       |
+| `RUN#<id>` | `EVENT#<seq>`       | One entry of the run's event log (clock command, departure, arrival)                                     |
+| `RUN#<id>` | `PLAN#<uuid>`       | One proposal of ranked plans, its state version and its expiry; `approval` once a plan of it is approved |
+| `RUN#<id>` | `RECEIPT#<uuid>`    | One approval receipt, keyed by the client's idempotency key                                              |
+| `SYSTEM`   | `RUNS#<yyyy-mm-dd>` | Runs created that UTC day                                                                                |
 
 - Every item carries `expiresAt` (epoch seconds, 24 h; a `PLAN#` item its own 15-minute expiry, never later than the run's). DynamoDB TTL deletes them eventually; the API also treats an expired run as gone, because TTL can lag by days.
 - Creating a run is one `TransactWriteItems`: increment the day counter under its limit, then put every item with `attribute_not_exists(PK)`. Either the whole run exists or none of it does, and the quota is never consumed by a failed create.
 - Quantities are integers: money in paise, time in simulation minutes from the fixture's clock start, weight in grams, volume in litres.
 - Inventory states are `available`, `reserved` and `stored` at warehouses, plus `inTransit` and `delivered` derived from shipments. Their sum per SKU is the ledger total, which later checkpoints must keep constant.
 
+- Approving a plan is one `TransactWriteItems` (`storage/commitPlan.ts`): `META` conditioned on the version, `PLAN#` updated with its approval mark only if it exists and has none, `RECEIPT#` put only if the key is new, each changed `STOCK#`, `SHIPMENT#` and `VEHICLE#` item conditioned on its values as read (new ones on not existing), and the new `EVENT#` items. Receipts are read with the run and served in its view; `saveRun` never writes them, so later commands and resets keep them.
 - `PLAN#` items are written by `savePlan` in a transaction with a `ConditionCheck` on `META`'s state version, so a proposal is only stored for the state it was worked out from. Reading a run filters them out (`NOT begins_with(SK, "PLAN#")`); `getPlan` reads one by its ID.
 
 ## Simulation clock
@@ -116,6 +122,8 @@ One run is one DynamoDB partition, so a run is read with a single strongly consi
 - **The map draws our own data.** Roads, places and trucks come from the run, not from a tile service, so the map stays correct if the base-map tiles fail to load. Only the faded background map is fetched, from OpenStreetMap's tile servers.
 - **The deployed build is stamped with its commit**, so `/health` answers "which code is running" directly. The version record answers a different question: which data was seeded.
 
+- **IAM.** The approval transaction uses `PutItem`, `UpdateItem`, `DeleteItem` and `ConditionCheckItem` through `TransactWriteItems`, which DynamoDB authorises per item with those actions, and reads with `Query` and `GetItem`. The Lambda's policy in `infra/template.yaml` already grants all of them, so no change was needed. The idempotency key travels in the JSON body, so CORS needs no new header.
+
 ## Next checkpoints
 
-1. Transactional approval of a stored plan by plan ID, with conflict handling, and a seeded benchmark against baseline policies.
+1. A seeded benchmark against baseline policies, with measured results.

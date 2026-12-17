@@ -5,6 +5,8 @@
 // Each run creates one demo run, which counts toward the daily run limit.
 import {
   ApiErrorSchema,
+  ApprovalRefusalSchema,
+  ApprovalResultSchema,
   CreatedRunSchema,
   HealthSchema,
   PlanProposalSchema,
@@ -344,6 +346,151 @@ if (createdBody.success) {
     stalePlans.status === 409,
     `HTTP ${stalePlans.status}`,
   );
+
+  // Approval on the deployed table: close Agra–Etawah so the hospital's
+  // order is at risk, then check a stale approval, a race and a retry.
+  const closed = await postFog({
+    eventId: randomUUID(),
+    kind: "fog",
+    zoneId: "FOG-AGE",
+    startMinute: 0,
+    endMinute: 400,
+    effect: { type: "closure" },
+    expectedVersion: v1 + 3,
+  });
+  check("a closure is added", closed.status === 200, `HTTP ${closed.status}`);
+  const v2 = v1 + 4;
+  const approve = async (planId: string, body: Record<string, unknown>) => {
+    const response = await fetch(`${apiUrl}${path}/plans/${planId}/approve`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        [RUN_TOKEN_HEADER]: token,
+      },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(10_000),
+    });
+    return {
+      status: response.status,
+      requestId: response.headers.get("x-request-id"),
+      body: await response.json().catch(() => null),
+    };
+  };
+  const atRisk = PlanProposalSchema.safeParse(
+    (await postPlans({ expectedVersion: v2 })).body,
+  );
+  const SUBSTITUTE = "substitute:SHP-1:WH-B:WH-D";
+  const sub = atRisk.success
+    ? atRisk.data.orders
+        .flatMap((o) => o.comparison.options)
+        .find((o) => o.id === SUBSTITUTE && o.feasible)
+    : undefined;
+  check(
+    "with Agra–Etawah closed, Kanpur can supply the hospital",
+    sub !== undefined,
+    atRisk.success ? `plan ${atRisk.data.planId}` : "no proposal",
+  );
+  if (atRisk.success && sub) {
+    // A competing order takes Kanpur's stock; the stale approval is refused.
+    const taken = await postFog({
+      eventId: randomUUID(),
+      kind: "competing-order",
+      warehouseId: "WH-D",
+      skuId: "SKU-BLANKET",
+      units: 100,
+      expectedVersion: v2,
+    });
+    check(
+      "a competing order sets 100 units aside at Kanpur",
+      taken.status === 200,
+      `HTTP ${taken.status}`,
+    );
+    const v3 = v2 + 1;
+    const stale = await approve(atRisk.data.planId, {
+      idempotencyKey: randomUUID(),
+      optionId: SUBSTITUTE,
+      expectedVersion: v3,
+    });
+    const refusal = ApprovalRefusalSchema.safeParse(stale.body);
+    const fresh = refusal.success ? refusal.data.fresh : null;
+    const best = fresh?.orders[0]?.comparison.recommendedId ?? null;
+    check(
+      "the stale approval is refused (409) with fresh plans",
+      stale.status === 409 &&
+        refusal.success &&
+        refusal.data.error.code === "plan-rejected" &&
+        fresh !== null &&
+        best !== null &&
+        best !== SUBSTITUTE,
+      refusal.success
+        ? `${refusal.data.reasons.map((r) => r.message).join(" ")} Fresh best: ${best ?? "none"}`
+        : `HTTP ${stale.status}`,
+    );
+    const afterStale = RunViewSchema.safeParse(
+      (await get(path, undefined, { [RUN_TOKEN_HEADER]: token })).body,
+    );
+    check(
+      "the refused approval wrote nothing",
+      afterStale.success &&
+        afterStale.data.stateVersion === v3 &&
+        afterStale.data.receipts.length === 0,
+      afterStale.success ? `version ${afterStale.data.stateVersion}` : "",
+    );
+
+    if (fresh && best) {
+      // Two approvals at once: exactly one is saved.
+      const bodies = [randomUUID(), randomUUID()].map((idempotencyKey) => ({
+        idempotencyKey,
+        optionId: best,
+        expectedVersion: v3,
+      }));
+      const race = await Promise.all(
+        bodies.map((b) => approve(fresh.planId, b)),
+      );
+      const statuses = race.map((r) => r.status).sort();
+      check(
+        "two simultaneous approvals: exactly one succeeds, the other gets 409",
+        statuses[0] === 200 && statuses[1] === 409,
+        `HTTP ${statuses.join(", ")}`,
+      );
+      const winner = race.findIndex((r) => r.status === 200);
+      const won = ApprovalResultSchema.safeParse(race[winner]?.body);
+      const lostBody = ApprovalRefusalSchema.safeParse(race[1 - winner]?.body);
+      check(
+        "the loser gets fresh plans and the run as saved",
+        lostBody.success && lostBody.data.run?.stateVersion === v3 + 1,
+        lostBody.success ? lostBody.data.error.message : "",
+      );
+      if (won.success && winner >= 0) {
+        const retry = await approve(fresh.planId, bodies[winner]!);
+        const again = ApprovalResultSchema.safeParse(retry.body);
+        check(
+          "retrying the successful approval returns the original receipt",
+          retry.status === 200 &&
+            again.success &&
+            again.data.replayed &&
+            JSON.stringify(again.data.receipt) ===
+              JSON.stringify(won.data.receipt),
+          `receipt ${won.data.receipt.receiptId}, request ${won.data.receipt.requestId}`,
+        );
+        const saved = RunViewSchema.safeParse(
+          (await get(path, undefined, { [RUN_TOKEN_HEADER]: token })).body,
+        );
+        check(
+          "exactly one receipt and one approval are stored",
+          saved.success &&
+            saved.data.stateVersion === v3 + 1 &&
+            saved.data.receipts.length === 1 &&
+            saved.data.events.filter((e) => e.kind === "approved").length ===
+              1 &&
+            saved.data.inventory[0]?.total === 810,
+          saved.success
+            ? `version ${saved.data.stateVersion}, receipts ${saved.data.receipts.length}, units ${saved.data.inventory[0]?.total}`
+            : "",
+        );
+      }
+    }
+  }
 }
 
 const badFixture = await fetch(apiUrl + "/runs", {
@@ -391,10 +538,15 @@ for (const [path, method, header] of [
   [`${sampleRun}/clock`, "POST", RUN_TOKEN_HEADER],
   [`${sampleRun}/events`, "POST", RUN_TOKEN_HEADER],
   [`${sampleRun}/plans`, "POST", RUN_TOKEN_HEADER],
+  [
+    `${sampleRun}/plans/00000000-0000-4000-8000-000000000000/approve`,
+    "POST",
+    RUN_TOKEN_HEADER,
+  ],
 ] as const) {
   const p = await preflight(path, method, header, browserOrigin);
   check(
-    `preflight ${method} ${path.replace(sampleRun, "/runs/{id}")} from ${browserOrigin}`,
+    `preflight ${method} ${path.replace(sampleRun, "/runs/{id}").replace(/plans\/[0-9a-f-]{36}/, "plans/{planId}")} from ${browserOrigin}`,
     p.ok && p.allowOrigin === browserOrigin && p.allowHeaders.includes(header),
     `HTTP ${p.status}, allows ${p.allowHeaders || "no headers"}`,
   );

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import {
   MAX_PENALTY_PAISE_PER_HOUR,
+  type ApprovalReceipt,
   type NetworkSnapshot,
   type OrderPlans,
   type PenaltyOverride,
@@ -14,8 +15,10 @@ import {
   savingText,
   shortId,
   stockChanges,
+  stockTaken,
   stopText,
 } from "../plans";
+import type { RefusedAttempt } from "./DecisionLog";
 import { Pill } from "./NetworkPanel";
 import { HowCosts, NOT_OFFERED_LABEL, PlanSteps } from "./RecoveryPanel";
 
@@ -29,6 +32,120 @@ export interface PlansState {
   proposal: PlanProposal | null;
   busy: boolean;
   error: string | null;
+}
+
+/** Where the last approval stands: sending, approved (with its receipt) or refused. */
+export interface DecisionState {
+  busy: boolean;
+  approved: ApprovalReceipt | null;
+  refused: (RefusedAttempt & { freshMinute: number | null }) | null;
+}
+
+/** Units a simulated competing order takes at a warehouse, for the conflict demo. */
+export interface CompetingTake {
+  warehouseId: string;
+  skuId: string;
+  units: number;
+}
+
+/** Approving, and testing a conflict first: shown under a possible plan. */
+interface ApproveProps {
+  status: "current" | "run-changed" | "expired";
+  decision: DecisionState;
+  runBusy: boolean;
+  onApprove: (optionId: string, accepted: string[]) => void;
+  onCompetingOrder: (take: CompetingTake) => void;
+}
+
+function ApproveBox(
+  props: ApproveProps & {
+    proposal: PlanProposal;
+    option: RecoveryOption;
+    s: NetworkSnapshot;
+  },
+) {
+  const { option: o, s } = props;
+  const [accepted, setAccepted] = useState<string[]>([]);
+  if (props.proposal.penalties.length) {
+    return (
+      <p className="text-amber-800" data-testid="approve-what-if">
+        These plans were ranked with a what-if late penalty, so none of them can
+        be approved. Go back to the contract penalties to approve one.
+      </p>
+    );
+  }
+  const take = stockTaken(o);
+  const place = (id: string) =>
+    s.locations.find((l) => l.id === id)?.name ?? id;
+  const ready = o.approvals.every((a) => accepted.includes(a.orderId));
+  const busy = props.decision.busy || props.runBusy;
+  return (
+    <div className="grid gap-2 border-t border-slate-200 pt-2">
+      {o.approvals.map((a) => (
+        <label key={a.orderId} className="flex items-start gap-2">
+          <input
+            type="checkbox"
+            className="mt-0.5"
+            checked={accepted.includes(a.orderId)}
+            onChange={(e) =>
+              setAccepted(
+                e.target.checked
+                  ? [...accepted, a.orderId]
+                  : accepted.filter((x) => x !== a.orderId),
+              )
+            }
+            data-testid={`accept-${a.orderId}`}
+          />
+          <span>
+            I accept that this order arrives {a.minutesLate} min late, and its
+            late penalty.
+          </span>
+        </label>
+      ))}
+      <div className="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          className="cursor-pointer rounded-lg bg-emerald-700 px-3 py-1.5 text-sm text-white disabled:opacity-50"
+          disabled={busy || !ready}
+          onClick={() => props.onApprove(o.id, accepted)}
+          data-testid="approve-plan"
+        >
+          {props.decision.busy ? "Approving…" : "Approve this plan"}
+        </button>
+        {take && (
+          <button
+            type="button"
+            className="cursor-pointer rounded-lg border border-slate-300 px-3 py-1.5 text-sm disabled:opacity-50"
+            disabled={busy}
+            onClick={() => props.onCompetingOrder(take)}
+            data-testid="competing-order"
+          >
+            Test a conflict: another order takes {take.units} units at{" "}
+            {place(take.warehouseId)}
+          </button>
+        )}
+      </div>
+      <p className="text-slate-600">
+        Approving checks the plan again against the run as it is now, then saves
+        its changes, a receipt and a log entry together. Stock is only set aside
+        now; it moves when a truck loads or arrives.
+        {props.status === "run-changed" &&
+          " The run has changed since these plans were worked out, so the check may refuse it and offer fresh plans."}
+        {props.status === "expired" &&
+          " These plans have expired, so approving will be refused and fresh plans offered."}
+      </p>
+      {take && (
+        <p className="text-slate-500">
+          <span className="mr-1 rounded bg-amber-100 px-1.5 py-0.5 font-medium text-amber-800">
+            Simulated
+          </span>
+          The conflict test books {take.units} units at{" "}
+          {place(take.warehouseId)} for another customer outside this network,
+          as if a second dispatcher got there first.
+        </p>
+      )}
+    </div>
+  );
 }
 
 const lateText = (minutes: number) =>
@@ -45,6 +162,7 @@ function PlanDetail(props: {
   s: NetworkSnapshot;
   what: (orderId: string) => string;
   at: (minute: number) => string;
+  approve: ApproveProps;
 }) {
   const { proposal, plans, option: o, s, at } = props;
   const stops = plans.stops.find((x) => x.optionId === o.id)?.stops ?? [];
@@ -158,6 +276,9 @@ function PlanDetail(props: {
           {w}
         </p>
       ))}
+      {o.feasible && (
+        <ApproveBox {...props.approve} proposal={proposal} option={o} s={s} />
+      )}
     </div>
   );
 }
@@ -171,6 +292,7 @@ function OrderPlansView(props: {
   onSelect: (sel: PlanSelection | null) => void;
   what: (orderId: string) => string;
   at: (minute: number) => string;
+  approve: ApproveProps;
 }) {
   const { plans, at } = props;
   const c = plans.comparison;
@@ -279,6 +401,7 @@ function OrderPlansView(props: {
                   s={props.s}
                   what={props.what}
                   at={at}
+                  approve={props.approve}
                 />
               )}
             </li>
@@ -421,15 +544,70 @@ export function PlanCompare(props: {
   onCompare: (penalties: PenaltyOverride[]) => void;
   what: (orderId: string) => string;
   at: (minute: number) => string;
+  decision: DecisionState;
+  runBusy: boolean;
+  onApprove: (optionId: string, accepted: string[]) => void;
+  onCompetingOrder: (take: CompetingTake) => void;
 }) {
-  const { s, state, at } = props;
+  const { s, state, at, decision } = props;
   const p = state.proposal;
-  if (!p && !props.atRisk.length) return null;
+  if (!p && !props.atRisk.length && !decision.approved) return null;
   const status = p ? proposalStatus(p, props.stateVersion, Date.now()) : null;
+  const approve: ApproveProps = {
+    status: status ?? "current",
+    decision,
+    runBusy: props.runBusy,
+    onApprove: props.onApprove,
+    onCompetingOrder: props.onCompetingOrder,
+  };
+  const banner = (
+    <>
+      {decision.approved && (
+        <div
+          className="rounded-lg border border-emerald-300 bg-emerald-50 p-3 text-sm text-emerald-900"
+          data-testid="approval-done"
+        >
+          <p className="font-medium">Approved: {decision.approved.title}.</p>
+          <p className="mt-1 text-xs [overflow-wrap:anywhere]">
+            Saved at {at(decision.approved.minute)} with receipt{" "}
+            <code>{shortId(decision.approved.receiptId)}</code> by request{" "}
+            <code>{decision.approved.requestId}</code>. The trucks now follow
+            it; see the decisions below the event log.
+          </p>
+        </div>
+      )}
+      {decision.refused && (
+        <div
+          role="alert"
+          className="rounded-lg border border-red-300 bg-red-50 p-3 text-sm text-red-900"
+          data-testid="approval-refused"
+        >
+          <p className="font-medium">Not approved: {decision.refused.title}</p>
+          <p className="mt-1 text-xs">{decision.refused.message}</p>
+          {decision.refused.reasons.length > 0 && (
+            <ul className="mt-1 list-disc pl-5 text-xs">
+              {decision.refused.reasons.map((r) => (
+                <li key={r.message}>{r.message}</li>
+              ))}
+            </ul>
+          )}
+          <p className="mt-1 text-xs [overflow-wrap:anywhere]">
+            {decision.refused.freshMinute !== null
+              ? `Fresh plans worked out at ${at(decision.refused.freshMinute)} are shown below. `
+              : ""}
+            Request <code>{decision.refused.requestId}</code>.
+          </p>
+        </div>
+      )}
+    </>
+  );
   const moved = p ? props.minute - Math.floor(p.minute) : 0;
   return (
     <div className="mt-4 grid min-w-0 gap-3" data-testid="plan-compare">
-      <div className="flex flex-wrap items-center gap-3">
+      {banner}
+      <div
+        className={`flex flex-wrap items-center gap-3 ${!p && !props.atRisk.length ? "hidden" : ""}`}
+      >
         <button
           type="button"
           className="cursor-pointer rounded-lg bg-slate-900 px-4 py-2 text-sm text-white disabled:opacity-50"
@@ -475,8 +653,8 @@ export function PlanCompare(props: {
           {status !== "current" && (
             <p className="text-xs text-amber-800" data-testid="plan-stale">
               {status === "run-changed"
-                ? `The run has changed since (it is at state version ${props.stateVersion}). Compare again before choosing.`
-                : "These plans have expired. Compare again before choosing."}
+                ? `The run has changed since (it is at state version ${props.stateVersion}). Compare again, or approve to have the plan checked against the run as it is now.`
+                : "These plans have expired and can no longer be approved. Compare again."}
             </p>
           )}
           {status === "current" && moved >= 1 && (
@@ -501,6 +679,7 @@ export function PlanCompare(props: {
               onSelect={props.onSelect}
               what={props.what}
               at={at}
+              approve={approve}
             />
           ))}
           {p.orders.length > 0 && (

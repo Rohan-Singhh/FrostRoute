@@ -830,3 +830,97 @@ export const PlanProposalSchema = z
   })
   .strict();
 export type PlanProposal = z.infer<typeof PlanProposalSchema>;
+
+// ---- Approving a plan: POST /runs/{id}/plans/{planId}/approve -----------
+
+/**
+ * The body of an approval. `idempotencyKey` is chosen by the client and
+ * becomes the receipt's ID: sending the same body again returns the first
+ * result instead of approving twice. `expectedVersion` is the run version
+ * the dispatcher is looking at. `acceptedApprovals` lists the orders whose
+ * soft-deadline lateness the dispatcher explicitly accepts.
+ */
+export const ApproveRequestSchema = z
+  .object({
+    idempotencyKey: z.uuid(),
+    optionId: z.string().min(1).max(400),
+    expectedVersion: z.number().int().positive(),
+    acceptedApprovals: z.array(id).max(10).optional(),
+  })
+  .strict();
+export type ApproveRequest = z.infer<typeof ApproveRequestSchema>;
+
+const stockAt = z
+  .object({
+    available: z.number().int().nonnegative(),
+    reserved: z.number().int().nonnegative(),
+    stored: z.number().int().nonnegative(),
+  })
+  .strict();
+
+/**
+ * What an approval did, stored in the same transaction as the change itself
+ * and returned again for an identical retry. Times are simulation minutes;
+ * money is paise, as re-checked at the moment of approval.
+ */
+export const ApprovalReceiptSchema = z
+  .object({
+    /** The client's idempotency key. */
+    receiptId: z.uuid(),
+    runId: z.uuid(),
+    planId: z.uuid(),
+    optionId: z.string().min(1),
+    strategy: StrategySchema,
+    title: z.string().min(1),
+    /** The orders the plan recovers. */
+    orderIds: z.array(id).min(1),
+    /** The approving request, as in the API's logs. */
+    requestId: z.string().min(1),
+    /** The request that worked the plans out. */
+    proposalRequestId: z.string().min(1),
+    /** SHA-256 of the approval request, to tell a retry from a reused key. */
+    requestDigest: z.string().regex(/^[0-9a-f]{64}$/),
+    approvedAt: z.iso.datetime(),
+    /** Simulation minute the plan was checked again and applied at. */
+    minute: z.number().int().nonnegative(),
+    proposalMinute: z.number().nonnegative(),
+    proposalStateVersion: z.number().int().positive(),
+    stateVersion: z
+      .object({
+        before: z.number().int().positive(),
+        after: z.number().int().positive(),
+      })
+      .strict(),
+    /** Orders whose soft-deadline lateness was accepted explicitly. */
+    acceptedApprovals: z.array(id),
+    /** Arrivals as checked at approval. */
+    arrivals: z.array(OptionArrivalSchema).min(1),
+    totalPaise: z.number().int(),
+    partial: z.boolean(),
+    /** The same plan's total when it was proposed. */
+    proposedTotalPaise: z.number().int(),
+    /** Shipments the approval changed or created. */
+    shipmentIds: z.array(id),
+    /** Stock set aside now: units move only when a truck loads or arrives. */
+    reservations: z.array(StockMoveSchema),
+    /** Moves that happen later, when a diverted load arrives. */
+    onArrival: z.array(StockMoveSchema),
+    /** Every stock row the approval changed, before and after. */
+    stock: z.array(
+      z
+        .object({ warehouseId: id, skuId: id, before: stockAt, after: stockAt })
+        .strict(),
+    ),
+  })
+  .strict();
+export type ApprovalReceipt = z.infer<typeof ApprovalReceiptSchema>;
+
+/** Marks a stored proposal as used: one proposal is approved at most once. */
+export const PlanApprovalMarkSchema = z
+  .object({
+    receiptId: z.uuid(),
+    optionId: z.string().min(1),
+    approvedAt: z.iso.datetime(),
+  })
+  .strict();
+export type PlanApprovalMark = z.infer<typeof PlanApprovalMarkSchema>;

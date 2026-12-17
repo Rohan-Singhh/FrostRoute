@@ -11,17 +11,25 @@ import {
   type VersionRecord,
 } from "../../../../packages/contracts/src/index";
 import {
+  commitPlanDynamo,
+  ReceiptExistsError,
+  type PlanCommit,
+} from "./commitPlan";
+import {
   entityItems,
   eventItems,
-  itemToPlan,
+  itemToStoredPlan,
   itemsToRun,
   metaItem,
   planItem,
   planSk,
   runPk,
   runToItems,
+  type StoredPlan,
   type StoredRun,
 } from "./runItems";
+
+export { ReceiptExistsError, type PlanCommit };
 
 /** Keys of the seeded version record. */
 export const VERSION_KEY = { PK: "SYSTEM", SK: "VERSION" } as const;
@@ -102,6 +110,16 @@ export interface RunRepo {
   savePlan(proposal: PlanProposal, runExpiresAt: number): Promise<void>;
   /** Returns null when no such proposal is stored (expired ones may still be). */
   getPlan(runId: string, planId: string): Promise<PlanProposal | null>;
+  /** The proposal and whether one of its plans was approved; null when none is stored. */
+  getStoredPlan(runId: string, planId: string): Promise<StoredPlan | null>;
+  /**
+   * Saves an approval atomically: the run's new state, the proposal marked
+   * as approved and the receipt, only if the run is still at
+   * previous.meta.stateVersion, the proposal was never approved and the
+   * receipt's key was never used. Throws ReceiptExistsError when the key
+   * was used, ConflictError for anything else that changed.
+   */
+  commitPlan(commit: PlanCommit): Promise<void>;
 }
 
 /** In-process storage for local development and tests. */
@@ -110,7 +128,7 @@ export class MemoryRunRepo implements RunRepo {
   private version: unknown;
   private runs = new Map<string, StoredRun>();
   private counters = new Map<string, number>();
-  private plans = new Map<string, PlanProposal>();
+  private plans = new Map<string, StoredPlan>();
 
   constructor(version: unknown = null) {
     this.version = version;
@@ -142,7 +160,11 @@ export class MemoryRunRepo implements RunRepo {
     if (!stored || stored.meta.stateVersion !== previous.meta.stateVersion) {
       throw new ConflictError(previous.meta.runId);
     }
-    this.runs.set(next.meta.runId, structuredClone(next));
+    // Receipts are written only by commitPlan, as in DynamoDB.
+    const saved = structuredClone(next);
+    if (stored.receipts) saved.receipts = stored.receipts;
+    else delete saved.receipts;
+    this.runs.set(next.meta.runId, saved);
   }
 
   async savePlan(proposal: PlanProposal): Promise<void> {
@@ -150,15 +172,44 @@ export class MemoryRunRepo implements RunRepo {
     if (!run || run.meta.stateVersion !== proposal.stateVersion) {
       throw new ConflictError(proposal.runId);
     }
-    this.plans.set(
-      `${proposal.runId}/${proposal.planId}`,
-      structuredClone(proposal),
-    );
+    this.plans.set(`${proposal.runId}/${proposal.planId}`, {
+      proposal: structuredClone(proposal),
+      approval: null,
+    });
   }
 
   async getPlan(runId: string, planId: string): Promise<PlanProposal | null> {
+    return (await this.getStoredPlan(runId, planId))?.proposal ?? null;
+  }
+
+  async getStoredPlan(
+    runId: string,
+    planId: string,
+  ): Promise<StoredPlan | null> {
     const plan = this.plans.get(`${runId}/${planId}`);
     return plan ? structuredClone(plan) : null;
+  }
+
+  /** All the checks first, then every write: nothing is half-applied. */
+  async commitPlan(c: PlanCommit): Promise<void> {
+    const runId = c.previous.meta.runId;
+    const stored = this.runs.get(runId);
+    if (stored?.receipts?.some((r) => r.receiptId === c.receipt.receiptId)) {
+      throw new ReceiptExistsError(c.receipt.receiptId);
+    }
+    const plan = this.plans.get(`${runId}/${c.planId}`);
+    if (
+      !stored ||
+      stored.meta.stateVersion !== c.previous.meta.stateVersion ||
+      !plan ||
+      plan.approval
+    ) {
+      throw new ConflictError(runId);
+    }
+    const saved = structuredClone(c.next);
+    saved.receipts = [...(stored.receipts ?? []), structuredClone(c.receipt)];
+    this.runs.set(runId, saved);
+    plan.approval = structuredClone(c.mark);
   }
 }
 
@@ -355,6 +406,13 @@ export class DynamoRunRepo implements RunRepo {
   }
 
   async getPlan(runId: string, planId: string): Promise<PlanProposal | null> {
+    return (await this.getStoredPlan(runId, planId))?.proposal ?? null;
+  }
+
+  async getStoredPlan(
+    runId: string,
+    planId: string,
+  ): Promise<StoredPlan | null> {
     const { Item } = await this.client.send(
       new GetCommand({
         TableName: this.tableName,
@@ -362,6 +420,15 @@ export class DynamoRunRepo implements RunRepo {
         ConsistentRead: true,
       }),
     );
-    return Item ? itemToPlan(runId, Item) : null;
+    return Item ? itemToStoredPlan(runId, Item) : null;
+  }
+
+  async commitPlan(c: PlanCommit): Promise<void> {
+    await commitPlanDynamo(
+      this.client,
+      this.tableName,
+      c,
+      (runId) => new ConflictError(runId),
+    );
   }
 }

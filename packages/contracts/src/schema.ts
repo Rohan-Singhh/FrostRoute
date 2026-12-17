@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { ApprovalReceiptSchema } from "./recovery.ts";
 
 /**
  * The logistics network as one snapshot. Units are integers throughout:
@@ -382,6 +383,10 @@ export const RunEventSchema = z
       "departed",
       "arrived",
       "fog",
+      /** Another customer's order (simulated) set units aside at a warehouse. */
+      "competing-order",
+      /** A recovery plan was approved; receiptId names its receipt. */
+      "approved",
     ]),
     /** Simulation minute the event happened at. */
     minute: z.number().min(0).max(HORIZON_MINUTE),
@@ -392,6 +397,17 @@ export const RunEventSchema = z
     vehicleId: id.optional(),
     locationId: id.optional(),
     disruptionId: z.uuid().optional(),
+    /** For a competing order: the units and SKU set aside at locationId. */
+    units: positive.optional(),
+    skuId: id.optional(),
+    /** The client's ID for a competing order, so a retry is applied once. */
+    eventId: z.uuid().optional(),
+    /** For an approval: the proposal, the plan and the receipt. */
+    planId: z.uuid().optional(),
+    optionId: z.string().min(1).max(400).optional(),
+    receiptId: z.uuid().optional(),
+    /** The request that made the change, as in the API's logs. */
+    requestId: z.string().min(1).optional(),
   })
   .strict();
 export type RunEvent = z.infer<typeof RunEventSchema>;
@@ -429,6 +445,24 @@ export const FogEventRequestSchema = z
   });
 export type FogEventRequest = z.infer<typeof FogEventRequestSchema>;
 
+/**
+ * POST /runs/{id}/events with kind "competing-order": a simulated order from
+ * another customer, outside this network, sets units aside (reserves them)
+ * at a warehouse. Used to show what happens when a plan's stock is taken
+ * before it is approved. The client chooses eventId, so a retry is applied once.
+ */
+export const CompetingOrderRequestSchema = z
+  .object({
+    eventId: z.uuid(),
+    kind: z.literal("competing-order"),
+    warehouseId: id,
+    skuId: id,
+    units: positive.max(10_000),
+    expectedVersion: positive,
+  })
+  .strict();
+export type CompetingOrderRequest = z.infer<typeof CompetingOrderRequestSchema>;
+
 export const RunViewSchema = z
   .object({
     runId: z.uuid(),
@@ -448,6 +482,8 @@ export const RunViewSchema = z
     snapshot: NetworkSnapshotSchema,
     inventory: z.array(InventorySummarySchema),
     events: z.array(RunEventSchema),
+    /** Receipts of approved plans, oldest first. */
+    receipts: z.array(ApprovalReceiptSchema),
   })
   .strict();
 export type RunView = z.infer<typeof RunViewSchema>;

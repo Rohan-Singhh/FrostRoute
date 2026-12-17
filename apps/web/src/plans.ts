@@ -1,9 +1,12 @@
 import type {
+  ApprovalReceipt,
   BaselineSaving,
   NetworkSnapshot,
   PlanPreview,
   PlanProposal,
   PlanStop,
+  RecoveryOption,
+  StockMove,
 } from "../../../packages/contracts/src/index";
 import { nodeName } from "../../../packages/engine/src/index";
 import { money } from "./costs";
@@ -102,4 +105,50 @@ export function penaltyInput(text: string, maxPaise: number): number | null {
   if (!/^\d{1,7}$/.test(text.trim())) return null;
   const paise = Number(text.trim()) * 100;
   return paise <= maxPaise ? paise : null;
+}
+
+/** "Kanpur DC: on the shelf 150 → 50, set aside for orders 0 → 100" for one stock row an approval changed. */
+export function receiptStockText(
+  s: NetworkSnapshot,
+  row: ApprovalReceipt["stock"][number],
+): string {
+  const word = {
+    available: "on the shelf",
+    reserved: "set aside for orders",
+    stored: "stored",
+  };
+  const parts = (["available", "reserved", "stored"] as const)
+    .filter((k) => row.before[k] !== row.after[k])
+    .map((k) => `${word[k]} ${row.before[k]} → ${row.after[k]}`);
+  return `${nodeName(s, row.warehouseId)}: ${parts.join(", ")}`;
+}
+
+/** "When Truck 1 reaches Agra warehouse, its 100 units are stored there." */
+export function onArrivalText(
+  s: NetworkSnapshot,
+  receipt: ApprovalReceipt,
+  move: StockMove,
+): string {
+  const carrier = s.shipments.find(
+    (x) =>
+      receipt.shipmentIds.includes(x.id) &&
+      x.destinationId === move.warehouseId,
+  );
+  const who = carrier ? truckName(s, carrier.vehicleId) : "the truck";
+  const state = move.to === "stored" ? "stored" : "put on the shelf";
+  return `When ${who} reaches ${nodeName(s, move.warehouseId)}, its ${move.units} units are ${state} there.`;
+}
+
+/**
+ * For the conflict demo: the warehouse and units a plan takes from free
+ * stock (a substitution's or split's supplier), so a simulated competing
+ * order can take them first. Null for plans that take no free stock.
+ */
+export function stockTaken(
+  o: RecoveryOption,
+): { warehouseId: string; skuId: string; units: number } | null {
+  const move = o.changes.stockMoves.find((m) => m.from === "available");
+  return move
+    ? { warehouseId: move.warehouseId, skuId: move.skuId, units: move.units }
+    : null;
 }

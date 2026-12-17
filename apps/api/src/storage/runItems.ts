@@ -1,11 +1,15 @@
 import { z } from "zod";
 import {
+  ApprovalReceiptSchema,
   ClockSchema,
   HORIZON_MINUTE,
   NetworkSnapshotSchema,
   PlanProposalSchema,
+  PlanApprovalMarkSchema,
   RunEventSchema,
+  type ApprovalReceipt,
   type NetworkSnapshot,
+  type PlanApprovalMark,
   type PlanProposal,
   type RunEvent,
 } from "../../../../packages/contracts/src/index";
@@ -20,6 +24,8 @@ import {
  *   DISRUPTION#<uuid>         one fog event and the roads it affects
  *   EVENT#<seq, 6 digits>     one entry of the run's history (clock commands, departures, arrivals)
  *   PLAN#<uuid>               one proposal of ranked recovery plans, with its own expiry
+ *                             (and `approval` once one of its plans is approved)
+ *   RECEIPT#<uuid>            one approval receipt, keyed by the client's idempotency key
  * Entities sit under `data` so their fields never collide with key attributes.
  * Every item carries expiresAt (epoch seconds) for DynamoDB TTL.
  */
@@ -50,6 +56,11 @@ export interface StoredRun {
   snapshot: NetworkSnapshot;
   /** Oldest first. */
   events: RunEvent[];
+  /**
+   * Approval receipts, oldest first. Written only by commitPlan, in the
+   * same transaction as the change they record; saveRun never touches them.
+   */
+  receipts?: ApprovalReceipt[];
 }
 
 export type Item = Record<string, unknown> & { PK: string; SK: string };
@@ -138,6 +149,35 @@ export function itemToPlan(
   return parsed.data;
 }
 
+/** A stored proposal and, once one of its plans is approved, the mark saying so. */
+export interface StoredPlan {
+  proposal: PlanProposal;
+  approval: PlanApprovalMark | null;
+}
+
+export function itemToStoredPlan(
+  runId: string,
+  item: Record<string, unknown>,
+): StoredPlan {
+  const proposal = itemToPlan(runId, item);
+  if (item.approval === undefined) return { proposal, approval: null };
+  const mark = PlanApprovalMarkSchema.safeParse(item.approval);
+  if (!mark.success) throw new CorruptRunError(runId, mark.error.message);
+  return { proposal, approval: mark.data };
+}
+
+export const receiptSk = (receiptId: string) => `RECEIPT#${receiptId}`;
+
+/** An approval receipt, kept as long as its run. */
+export function receiptItem(run: StoredRun, receipt: ApprovalReceipt): Item {
+  return {
+    PK: runPk(run.meta.runId),
+    SK: receiptSk(receipt.receiptId),
+    expiresAt: run.meta.expiresAt,
+    data: receipt,
+  };
+}
+
 export function runToItems(run: StoredRun): Item[] {
   return [metaItem(run), ...entityItems(run), ...eventItems(run)];
 }
@@ -182,5 +222,21 @@ export function itemsToRun(
   }
   const events = RunEventSchema.array().safeParse(pick("EVENT#"));
   if (!events.success) throw new CorruptRunError(runId, events.error.message);
-  return { meta: parsedMeta.data, snapshot: parsed.data, events: events.data };
+  const receipts = ApprovalReceiptSchema.array().safeParse(pick("RECEIPT#"));
+  if (!receipts.success) {
+    throw new CorruptRunError(runId, receipts.error.message);
+  }
+  const run: StoredRun = {
+    meta: parsedMeta.data,
+    snapshot: parsed.data,
+    events: events.data,
+  };
+  if (receipts.data.length) {
+    run.receipts = receipts.data.sort(
+      (a, b) =>
+        a.stateVersion.after - b.stateVersion.after ||
+        a.receiptId.localeCompare(b.receiptId),
+    );
+  }
+  return run;
 }

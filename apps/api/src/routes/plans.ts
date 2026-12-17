@@ -4,6 +4,7 @@ import {
   PLAN_TTL_SECONDS,
   PlanProposalSchema,
   PlanRequestSchema,
+  type PenaltyOverride,
   type PlanProposal,
 } from "../../../../packages/contracts/src/index";
 import {
@@ -14,6 +15,7 @@ import {
 import type { ApiRequest, RouteResult } from "../app";
 import { recoveryContextFor } from "../fixtures";
 import { ConflictError } from "../storage/runRepo";
+import type { StoredRun } from "../storage/runItems";
 import { isJson, openRun, parseJson, type ErrorFn, type RunDeps } from "./runs";
 
 export interface PlanDeps extends RunDeps {
@@ -66,10 +68,6 @@ export async function createPlans(
       `The run is at version ${run.meta.stateVersion}; reload it and try again`,
     );
   }
-  const ctx = recoveryContextFor(run.meta.fixtureId);
-  if (!ctx) {
-    return error(400, "bad-request", "This run's network has no rate card");
-  }
   const penalties = request.data.penalties ?? [];
   const unknown = penalties.find(
     (p) => !run.snapshot.orders.some((o) => o.id === p.orderId),
@@ -78,52 +76,26 @@ export async function createPlans(
     return error(400, "bad-request", `No order ${unknown.orderId} in this run`);
   }
 
-  const now = deps.now();
-  const minute = planMinute(
-    run.meta.clock,
-    run.meta.settledMinute,
-    now.getTime(),
-  );
-  if (minute >= HORIZON_MINUTE) {
+  const made = await proposePlans(deps, run, req.requestId, penalties);
+  if (made.kind === "day-over") {
     return error(
       400,
       "bad-request",
       "The simulated day is over. Reset the run first.",
     );
   }
-  // One frozen copy: every strategy is evaluated against the same state.
-  const frozen = advanceTo(run.snapshot, minute).snapshot;
-  const set = planSet(frozen, minute, ctx, penalties);
-  const expiresMs = Math.min(
-    now.getTime() + PLAN_TTL_SECONDS * 1000,
-    run.meta.expiresAt * 1000,
-  );
-  const proposal: PlanProposal = PlanProposalSchema.parse({
-    planId: (deps.newPlanId ?? randomUUID)(),
-    runId: run.meta.runId,
-    requestId: req.requestId,
-    stateVersion: run.meta.stateVersion,
-    minute,
-    createdAt: now.toISOString(),
-    expiresAt: new Date(expiresMs).toISOString(),
-    rateCardId: ctx.rates.id,
-    penalties,
-    evaluated: set.evaluated,
-    orders: set.orders,
-  });
-
-  try {
-    await deps.repo.savePlan(proposal, run.meta.expiresAt);
-  } catch (err) {
-    if (err instanceof ConflictError) {
-      return error(
-        409,
-        "conflict",
-        "The run changed meanwhile; reload it and try again",
-      );
-    }
-    throw err;
+  if (made.kind === "no-rates") {
+    return error(400, "bad-request", "This run's network has no rate card");
   }
+  if (made.kind === "conflict") {
+    return error(
+      409,
+      "conflict",
+      "The run changed meanwhile; reload it and try again",
+    );
+  }
+  const { proposal } = made;
+  const minute = proposal.minute;
   deps.logger.info({
     msg: "plans",
     requestId: req.requestId,
@@ -140,4 +112,59 @@ export async function createPlans(
     whatIf: penalties.length > 0,
   });
   return { statusCode: 201, body: proposal };
+}
+
+/**
+ * Works every plan out from the run settled to the current minute on a copy
+ * (never saved) and stores the proposal, conditioned on the run still being
+ * at its version. Used by POST /plans and, after a refused approval, to give
+ * the dispatcher fresh plans.
+ */
+export async function proposePlans(
+  deps: PlanDeps,
+  run: StoredRun,
+  requestId: string,
+  penalties: PenaltyOverride[] = [],
+): Promise<
+  | { kind: "proposal"; proposal: PlanProposal }
+  | { kind: "day-over" }
+  | { kind: "no-rates" }
+  | { kind: "conflict" }
+> {
+  const ctx = recoveryContextFor(run.meta.fixtureId);
+  if (!ctx) return { kind: "no-rates" };
+  const now = deps.now();
+  const minute = planMinute(
+    run.meta.clock,
+    run.meta.settledMinute,
+    now.getTime(),
+  );
+  if (minute >= HORIZON_MINUTE) return { kind: "day-over" };
+  // One frozen copy: every strategy is evaluated against the same state.
+  const frozen = advanceTo(run.snapshot, minute).snapshot;
+  const set = planSet(frozen, minute, ctx, penalties);
+  const expiresMs = Math.min(
+    now.getTime() + PLAN_TTL_SECONDS * 1000,
+    run.meta.expiresAt * 1000,
+  );
+  const proposal: PlanProposal = PlanProposalSchema.parse({
+    planId: (deps.newPlanId ?? randomUUID)(),
+    runId: run.meta.runId,
+    requestId,
+    stateVersion: run.meta.stateVersion,
+    minute,
+    createdAt: now.toISOString(),
+    expiresAt: new Date(expiresMs).toISOString(),
+    rateCardId: ctx.rates.id,
+    penalties,
+    evaluated: set.evaluated,
+    orders: set.orders,
+  });
+  try {
+    await deps.repo.savePlan(proposal, run.meta.expiresAt);
+  } catch (err) {
+    if (err instanceof ConflictError) return { kind: "conflict" };
+    throw err;
+  }
+  return { kind: "proposal", proposal };
 }

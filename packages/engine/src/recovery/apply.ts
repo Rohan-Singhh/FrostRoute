@@ -11,6 +11,7 @@ import { routeTimeline } from "../movement";
 import { advanceTo } from "../simulate";
 import { summarizeInventory, validateNetwork } from "../state";
 import { rejectionsFor, type PlanChanges } from "./feasibility";
+import { orderRecovery, type RecoveryContext } from "./options";
 
 /**
  * Carrying out a recovery plan, purely: the snapshot it is given is never
@@ -276,4 +277,115 @@ export function previewPlan(
       totalUnits: { before: unitsIn(input), after: unitsIn(withPlan) },
     },
   };
+}
+
+/**
+ * What a plan changes, without its times: the trucks, roads, places, units
+ * and stock moves. Two options with the same signature make the same
+ * physical changes, even if worked out at different minutes.
+ */
+export function planSignature(o: Pick<RecoveryOption, "strategy" | "changes">) {
+  return JSON.stringify({
+    strategy: o.strategy,
+    reroutes: o.changes.reroutes.map((r) => ({
+      shipmentId: r.shipmentId,
+      vehicleId: r.vehicleId,
+      fromNodeId: r.fromNodeId,
+      route: r.route,
+      destinationId: r.destinationId ?? null,
+      receiveAs: r.receiveAs ?? null,
+      handover: r.handover
+        ? {
+            hubId: r.handover.hubId,
+            edgeIndex: r.handover.edgeIndex,
+            fromShipmentId: r.handover.fromShipmentId,
+          }
+        : null,
+    })),
+    newShipments: o.changes.newShipments.map((n) => ({
+      orderId: n.orderId,
+      skuId: n.skuId,
+      quantity: n.quantity,
+      originId: n.originId,
+      destinationId: n.destinationId,
+      vehicleId: n.vehicleId,
+      route: n.route,
+      handoff: n.handoff ?? null,
+    })),
+    stockMoves: o.changes.stockMoves,
+  });
+}
+
+export type RecheckResult =
+  { ok: true; option: RecoveryOption } | { ok: false; rejections: Rejection[] };
+
+/**
+ * Checks a proposed plan again at the moment of approval: the plans for its
+ * order are worked out afresh from the snapshot at `minute`, and the plan
+ * must still be among them, make the same physical changes and be possible.
+ * Its times, arrivals and costs are taken from the fresh copy, so a plan is
+ * always applied as it stands now, never as it stood when proposed. Pure.
+ */
+export function recheckPlan(
+  s: NetworkSnapshot,
+  minute: number,
+  ctx: RecoveryContext,
+  proposed: RecoveryOption,
+): RecheckResult {
+  const orderId = proposed.orderIds[0]!;
+  const comparison = orderRecovery(s, orderId, minute, ctx);
+  const fresh = comparison?.options.find((o) => o.id === proposed.id);
+  if (!comparison || !fresh) {
+    const order = s.orders.find((o) => o.id === orderId);
+    const done = s.shipments
+      .filter((x) => x.orderId === orderId)
+      .every((x) => x.status === "delivered");
+    return {
+      ok: false,
+      rejections: [
+        {
+          code: "invalid",
+          message:
+            order && done
+              ? "The order has been delivered since these plans were worked out; there is nothing left to change."
+              : "This plan can no longer start where it was worked out: the trucks have moved on or the run has changed. Choose from the fresh plans.",
+        },
+      ],
+    };
+  }
+  if (!fresh.feasible) return { ok: false, rejections: fresh.rejections };
+  if (planSignature(fresh) !== planSignature(proposed)) {
+    return {
+      ok: false,
+      rejections: [
+        {
+          code: "invalid",
+          message:
+            "This plan would now make different changes from the ones you reviewed (the trucks have moved on). Choose from the fresh plans.",
+        },
+      ],
+    };
+  }
+  return { ok: true, option: fresh };
+}
+
+/** Every stock row whose figures differ between two snapshots, before and after. */
+export function stockDiff(before: NetworkSnapshot, after: NetworkSnapshot) {
+  const keys = new Map<string, { warehouseId: string; skuId: string }>();
+  for (const r of [...before.stock, ...after.stock]) {
+    keys.set(`${r.warehouseId}/${r.skuId}`, r);
+  }
+  return [...keys.values()]
+    .map(({ warehouseId, skuId }) => ({
+      warehouseId,
+      skuId,
+      before: stateOf(before, warehouseId, skuId),
+      after: stateOf(after, warehouseId, skuId),
+    }))
+    .filter((r) => JSON.stringify(r.before) !== JSON.stringify(r.after))
+    .sort(
+      (a, b) =>
+        a.warehouseId.localeCompare(b.warehouseId) ||
+        a.skuId.localeCompare(b.skuId),
+    );
 }
