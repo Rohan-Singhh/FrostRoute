@@ -1,24 +1,22 @@
 // Writes (or removes) the one harmless version record that GET /health reads.
 //   npm run seed                 version = current git commit
-//   npm run seed -- --version demo-1
-//   npm run seed -- --remove     makes /health report "unavailable"
+//   node scripts/seed.ts --version demo-1
+//   node scripts/seed.ts --remove     makes /health report "unavailable"
 import { spawnSync } from "node:child_process";
 import { VersionRecordSchema } from "../packages/contracts/src/index.ts";
-import {
-  DEFAULT_STACK,
-  arg,
-  aws,
-  fail,
-  flag,
-  requireStack,
-} from "./lib/aws.ts";
+import { DEFAULT_STACK, aws, cli, fail, requireStack } from "./lib/aws.ts";
 
-const stack = arg("--stack") ?? DEFAULT_STACK;
+const args = cli("seed", {
+  version: { type: "string" },
+  remove: { type: "boolean" },
+  stack: { type: "string" },
+});
+const stack = args.stack ?? DEFAULT_STACK;
 const table = requireStack(stack).outputs.TableName;
 if (!table) fail(`Stack ${stack} has no TableName output`);
 const key = { PK: { S: "SYSTEM" }, SK: { S: "VERSION" } };
 
-if (flag("--remove")) {
+if (args.remove) {
   aws([
     "dynamodb",
     "delete-item",
@@ -37,7 +35,7 @@ const gitSha = spawnSync("git", ["rev-parse", "--short", "HEAD"], {
   encoding: "utf8",
 }).stdout?.trim();
 const record = VersionRecordSchema.parse({
-  version: arg("--version") ?? (gitSha ? `git-${gitSha}` : "manual"),
+  version: args.version ?? (gitSha ? `git-${gitSha}` : "manual"),
   seededAt: new Date().toISOString(),
 });
 

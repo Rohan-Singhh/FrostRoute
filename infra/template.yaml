@@ -48,15 +48,19 @@ Resources:
   HttpApi:
     Type: AWS::Serverless::HttpApi
     Properties:
-      CorsConfiguration:
-        AllowOrigins: !If
-          - HasWebOrigin
-          - [!Ref WebOrigin, "http://localhost:5173"]
-          - ["http://localhost:5173"]
-        AllowMethods: [GET, POST, OPTIONS]
-        AllowHeaders: [content-type]
-        ExposeHeaders: [x-request-id]
-        MaxAge: 600
+      # The condition must wrap the whole block: SAM mangles an !If placed on AllowOrigins alone.
+      CorsConfiguration: !If
+        - HasWebOrigin
+        - AllowOrigins: [!Ref WebOrigin, "http://localhost:5173"]
+          AllowMethods: [GET, POST, OPTIONS]
+          AllowHeaders: [content-type]
+          ExposeHeaders: [x-request-id]
+          MaxAge: 600
+        - AllowOrigins: ["http://localhost:5173"]
+          AllowMethods: [GET, POST, OPTIONS]
+          AllowHeaders: [content-type]
+          ExposeHeaders: [x-request-id]
+          MaxAge: 600
       DefaultRouteSettings:
         ThrottlingBurstLimit: 20
         ThrottlingRateLimit: 10

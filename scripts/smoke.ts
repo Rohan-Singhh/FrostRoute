@@ -1,22 +1,27 @@
 // Checks the deployed API end to end. Exits non-zero on any failure.
 //   npm run smoke                          expects a seeded, healthy API
-//   npm run smoke -- --expect unavailable  expects the explicit missing-record state
-//   npm run smoke -- --url https://...     skips the stack lookup
+//   node scripts/smoke.ts --expect unavailable  expects the explicit missing-record state
+//   node scripts/smoke.ts --url https://...     skips the stack lookup
 import {
   ApiErrorSchema,
   HealthSchema,
 } from "../packages/contracts/src/index.ts";
-import { DEFAULT_STACK, arg, fail, requireStack } from "./lib/aws.ts";
+import { DEFAULT_STACK, cli, fail, requireStack } from "./lib/aws.ts";
 
-const expect = arg("--expect") ?? "ok";
+const args = cli("smoke", {
+  expect: { type: "string" },
+  url: { type: "string" },
+  stack: { type: "string" },
+});
+const expect = args.expect ?? "ok";
 if (expect !== "ok" && expect !== "unavailable") {
   fail("--expect must be ok or unavailable");
 }
 
-let apiUrl = arg("--url") ?? process.env.FROSTROUTE_API_URL;
+let apiUrl = args.url ?? process.env.FROSTROUTE_API_URL;
 let webOrigin: string | undefined;
 if (!apiUrl) {
-  const stack = requireStack(arg("--stack") ?? DEFAULT_STACK);
+  const stack = requireStack(args.stack ?? DEFAULT_STACK);
   apiUrl = stack.outputs.ApiUrl;
   webOrigin = stack.parameters.WebOrigin || undefined;
 }
