@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import {
   MAX_PENALTY_PAISE_PER_HOUR,
   type ApprovalReceipt,
@@ -8,7 +8,13 @@ import {
   type PlanProposal,
   type RecoveryOption,
 } from "../../../../packages/contracts/src/index";
-import { RECOVERY_CONTEXT, duration, lineText, money } from "../costs";
+import {
+  RECOVERY_CONTEXT,
+  duration,
+  lineDetail,
+  lineText,
+  money,
+} from "../costs";
 import {
   penaltyInput,
   proposalStatus,
@@ -19,7 +25,7 @@ import {
   stopText,
 } from "../plans";
 import type { RefusedAttempt } from "./DecisionLog";
-import { Pill } from "./NetworkPanel";
+import { Badge, Label } from "../ui";
 import { HowCosts, NOT_OFFERED_LABEL, PlanSteps } from "./RecoveryPanel";
 
 /** One plan picked for preview: it is drawn on the map, nothing is changed. */
@@ -68,7 +74,10 @@ function ApproveBox(
   const [accepted, setAccepted] = useState<string[]>([]);
   if (props.proposal.penalties.length) {
     return (
-      <p className="text-amber-800" data-testid="approve-what-if">
+      <p
+        className="rounded-xl bg-amber-50 p-3 text-sm text-amber-800"
+        data-testid="approve-what-if"
+      >
         These plans were ranked with a what-if late penalty, so none of them can
         be approved. Go back to the contract penalties to approve one.
       </p>
@@ -80,7 +89,10 @@ function ApproveBox(
   const ready = o.approvals.every((a) => accepted.includes(a.orderId));
   const busy = props.decision.busy || props.runBusy;
   return (
-    <div className="grid gap-2 border-t border-slate-200 pt-2">
+    <div
+      className="grid gap-3 rounded-2xl bg-ink p-5 text-sm text-white"
+      data-testid="approve-bar"
+    >
       {o.approvals.map((a) => (
         <label key={a.orderId} className="flex items-start gap-2">
           <input
@@ -105,7 +117,7 @@ function ApproveBox(
       <div className="flex flex-wrap items-center gap-2">
         <button
           type="button"
-          className="cursor-pointer rounded-lg bg-emerald-700 px-3 py-1.5 text-sm text-white disabled:opacity-50"
+          className="min-h-12 cursor-pointer rounded-xl bg-white px-6 text-base font-bold text-ink disabled:cursor-not-allowed disabled:opacity-50"
           disabled={busy || !ready}
           onClick={() => props.onApprove(o.id, accepted)}
           data-testid="approve-plan"
@@ -115,7 +127,7 @@ function ApproveBox(
         {take && (
           <button
             type="button"
-            className="cursor-pointer rounded-lg border border-slate-300 px-3 py-1.5 text-sm disabled:opacity-50"
+            className="min-h-11 cursor-pointer rounded-xl border border-slate-500 px-4 text-sm text-white disabled:opacity-50"
             disabled={busy}
             onClick={() => props.onCompetingOrder(take)}
             data-testid="competing-order"
@@ -125,7 +137,7 @@ function ApproveBox(
           </button>
         )}
       </div>
-      <p className="text-slate-600">
+      <p className="text-slate-300">
         Approving checks the plan again against the run as it is now, then saves
         its changes, a receipt and a log entry together. Stock is only set aside
         now; it moves when a truck loads or arrives.
@@ -135,7 +147,7 @@ function ApproveBox(
           " These plans have expired, so approving will be refused and fresh plans offered."}
       </p>
       {take && (
-        <p className="text-slate-500">
+        <p className="text-slate-400">
           <span className="mr-1 rounded bg-amber-100 px-1.5 py-0.5 font-medium text-amber-800">
             Simulated
           </span>
@@ -152,7 +164,23 @@ const lateText = (minutes: number) =>
   minutes > 0 ? `${duration(minutes)} late` : "on time";
 
 const costText = (o: RecoveryOption) =>
-  `${money(o.totalPaise)}${o.partial ? " plus unknown costs" : ""}`;
+  `${money(o.totalPaise)}${o.partial ? " + unknown" : ""}`;
+
+/**
+ * The plan to show first: the earliest-arriving plan that keeps every
+ * deadline, when there is one, else the engine's recommendation. Ranking
+ * itself is unchanged; this only picks which row opens.
+ */
+export function firstToShow(c: OrderPlans["comparison"]): string | null {
+  const onTime = c.options
+    .filter((o) => o.feasible && o.arrivals.every((a) => a.minutesLate === 0))
+    .sort(
+      (a, b) =>
+        Math.max(...a.arrivals.map((x) => x.eta)) -
+        Math.max(...b.arrivals.map((x) => x.eta)),
+    );
+  return onTime[0]?.id ?? c.recommendedId ?? null;
+}
 
 /** What one plan would change: stops, arrivals, steps, stock, rupees. */
 function PlanDetail(props: {
@@ -163,6 +191,7 @@ function PlanDetail(props: {
   what: (orderId: string) => string;
   at: (minute: number) => string;
   approve: ApproveProps;
+  map: ReactNode;
 }) {
   const { proposal, plans, option: o, s, at } = props;
   const stops = plans.stops.find((x) => x.optionId === o.id)?.stops ?? [];
@@ -171,111 +200,170 @@ function PlanDetail(props: {
   const saving = savingText(
     plans.againstBaseline.find((b) => b.optionId === o.id),
   );
+  const worst = Math.max(0, ...o.arrivals.map((a) => a.minutesLate));
   return (
-    <div
-      className="mt-2 grid min-w-0 gap-2 rounded-lg bg-white p-3 text-xs text-slate-700"
-      data-testid="plan-detail"
-    >
-      <p className="text-slate-500">
-        Plan{" "}
-        <code className="[overflow-wrap:anywhere]">
-          {shortId(proposal.planId)}/{o.id}
-        </code>
-        . Shown on the map as a preview: nothing changes until a plan is
-        approved.
-      </p>
-      <div>
-        <p className="font-medium">What changes</p>
-        {stops.length ? (
-          <ul className="list-disc pl-5" data-testid="plan-stops">
-            {stops.map((stop, i) => (
-              <li key={i}>{stopText(s, stop)}</li>
-            ))}
-          </ul>
-        ) : (
-          <p data-testid="plan-stops">
-            No stop changes: the truck keeps its planned roads and waits where
-            the fog stops it.
+    <div className="grid min-w-0 gap-4" data-testid="plan-detail">
+      <section className="min-w-0 rounded-2xl border border-line bg-white p-5">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0">
+            <h2 className="font-display text-2xl font-semibold">{o.title}</h2>
+            <p className="mt-1 text-xs text-slate-500 [overflow-wrap:anywhere]">
+              Plan{" "}
+              <code>
+                {shortId(proposal.planId)}/{o.id}
+              </code>{" "}
+              · a preview: nothing changes until it is approved
+            </p>
+          </div>
+          {o.feasible ? (
+            <Badge tone={worst > 0 ? "bad" : "ok"}>
+              {worst > 0
+                ? `${duration(worst)} late`
+                : `on time · arrives ${at(Math.max(...o.arrivals.map((a) => a.eta)))}`}
+            </Badge>
+          ) : (
+            <Badge tone="bad">not possible</Badge>
+          )}
+        </div>
+        <div className="mt-4 flex flex-wrap gap-5">
+          <div className="min-w-0 flex-[1_1_360px]">{props.map}</div>
+          <div className="min-w-0 flex-[1_1_260px] text-sm">
+            <Label>What changes</Label>
+            {stops.length ? (
+              <ol
+                className="mt-2 list-decimal space-y-1 pl-5"
+                data-testid="plan-stops"
+              >
+                {stops.map((stop, i) => (
+                  <li key={i}>{stopText(s, stop)}</li>
+                ))}
+              </ol>
+            ) : (
+              <p className="mt-2" data-testid="plan-stops">
+                No stop changes: the truck keeps its planned roads and waits
+                where the fog stops it.
+              </p>
+            )}
+            <div className="mt-2 text-slate-700">
+              <PlanSteps option={o} s={s} at={at} />
+            </div>
+            <Label className="mt-4">Arrivals</Label>
+            <ul className="mt-2 space-y-1" data-testid="plan-arrivals">
+              {o.arrivals.map((a) => (
+                <li key={a.orderId}>
+                  {props.what(a.orderId)}: {at(a.eta)},{" "}
+                  <span
+                    className={
+                      a.minutesLate > 0 ? "text-rose-700" : "text-emerald-700"
+                    }
+                  >
+                    {lateText(a.minutesLate)}
+                  </span>{" "}
+                  <span className="text-slate-500">
+                    (planned {at(a.plannedEta)})
+                  </span>
+                </li>
+              ))}
+            </ul>
+            {o.feasible && (
+              <div data-testid="plan-stock">
+                <Label className="mt-4">Stock at the end of the day</Label>
+                {stock.length ? (
+                  <ul className="mt-2 space-y-1">
+                    {stock.map((t) => (
+                      <li key={t}>{t}</li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="mt-2">No stock moves between warehouses.</p>
+                )}
+                {preview && (
+                  <p className="mt-1 text-slate-500">
+                    {preview.totalUnits.after} units in the network either way.
+                  </p>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+        {o.approvals.map((a) => (
+          <p
+            key={a.orderId}
+            className="mt-3 rounded-xl bg-amber-50 p-3 text-sm text-amber-800"
+            data-testid="approval"
+          >
+            {a.message} Its late penalty, {money(a.penaltyPaise)}, is included
+            in the extra cost.
           </p>
-        )}
-        {(o.substitution || o.split || o.pickup) && (
-          <p className="mt-1 font-medium">Step by step</p>
-        )}
-        <PlanSteps option={o} s={s} at={at} />
-      </div>
-      <div>
-        <p className="font-medium">Arrivals</p>
-        <ul className="list-disc pl-5" data-testid="plan-arrivals">
-          {o.arrivals.map((a) => (
-            <li key={a.orderId}>
-              {props.what(a.orderId)}: planned {at(a.plannedEta)}, with this
-              plan {at(a.eta)}, {lateText(a.minutesLate)}
-              {a.plannedMinutesLate !== a.minutesLate &&
-                a.plannedMinutesLate > 0 &&
-                ` (${lateText(a.plannedMinutesLate)} before)`}
-              .
-            </li>
-          ))}
-        </ul>
-      </div>
+        ))}
+        {o.rejections.map((r) => (
+          <p
+            key={r.message}
+            className="mt-3 rounded-xl bg-rose-50 p-3 text-sm text-rose-800"
+          >
+            {r.message}
+            {r.untilMinute !== undefined &&
+              ` It reopens at ${at(r.untilMinute)}.`}
+          </p>
+        ))}
+        {o.warnings.map((w) => (
+          <p key={w} className="mt-3 text-sm text-amber-800">
+            {w}
+          </p>
+        ))}
+      </section>
+
       {o.feasible && (
-        <div data-testid="plan-stock">
-          <p className="font-medium">
-            Stock at the end of the day, without this plan → with it
-          </p>
-          {stock.length ? (
-            <ul className="list-disc pl-5">
-              {stock.map((t) => (
-                <li key={t}>{t}</li>
+        <section className="min-w-0 rounded-2xl border border-line bg-white p-5">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <Label>Extra cost, line by line</Label>
+            <span className="text-xs text-slate-500">
+              against the trip as planned, from the decision point on
+            </span>
+          </div>
+          {o.costs.length ? (
+            <ul className="mt-2" data-testid="plan-costs">
+              {o.costs.map((l) => (
+                <li
+                  key={`${l.rateKey}-${l.label}`}
+                  className="flex justify-between gap-4 border-t border-slate-100 py-2.5 text-sm"
+                  title={lineText(l)}
+                >
+                  <span className="min-w-0">
+                    {l.label}
+                    {lineDetail(l) && (
+                      <span className="block text-xs text-slate-500">
+                        {lineDetail(l)}
+                      </span>
+                    )}
+                  </span>
+                  <span
+                    className={`font-semibold whitespace-nowrap tabular-nums ${
+                      l.amountPaise === null
+                        ? "text-amber-700"
+                        : l.amountPaise < 0
+                          ? "text-emerald-700"
+                          : ""
+                    }`}
+                  >
+                    {l.amountPaise === null ? "unknown" : money(l.amountPaise)}
+                  </span>
+                </li>
               ))}
             </ul>
           ) : (
-            <p>No stock moves between warehouses.</p>
-          )}
-          {preview && (
-            <p>
-              {preview.totalUnits.after} units in the network either way
-              (simulated stock).
+            <p className="mt-2 text-sm" data-testid="plan-costs">
+              No extra cost.
             </p>
           )}
-        </div>
-      )}
-      {o.feasible && (
-        <div>
-          <p className="font-medium">Extra cost over the trip as planned</p>
-          {o.costs.length ? (
-            <ul className="list-disc pl-5" data-testid="plan-costs">
-              {o.costs.map((l) => (
-                <li key={`${l.rateKey}-${l.label}`}>{lineText(l)}</li>
-              ))}
-            </ul>
-          ) : (
-            <p data-testid="plan-costs">No extra cost.</p>
-          )}
-          <p className="mt-1">
-            Total <span className="font-semibold">{costText(o)}</span>
-            {saving && `. ${saving}`}.
+          <p className="mt-1 flex justify-between gap-4 border-t-2 border-ink pt-3 text-base font-bold">
+            <span>{o.partial ? "Total known" : "Total"}</span>
+            <span className="tabular-nums">{costText(o)}</span>
           </p>
-        </div>
+          {saving && <p className="mt-1 text-sm text-slate-600">{saving}.</p>}
+        </section>
       )}
-      {o.approvals.map((a) => (
-        <p key={a.orderId} className="text-amber-800" data-testid="approval">
-          {a.message} Its late penalty, {money(a.penaltyPaise)}, is included in
-          the extra cost.
-        </p>
-      ))}
-      {o.rejections.map((r) => (
-        <p key={r.message} className="text-red-700">
-          {r.message}
-          {r.untilMinute !== undefined &&
-            ` It reopens at ${at(r.untilMinute)}.`}
-        </p>
-      ))}
-      {o.warnings.map((w) => (
-        <p key={w} className="text-amber-800">
-          {w}
-        </p>
-      ))}
+
       {o.feasible && (
         <ApproveBox {...props.approve} proposal={proposal} option={o} s={s} />
       )}
@@ -283,50 +371,29 @@ function PlanDetail(props: {
   );
 }
 
-/** One order's ranked plans: baseline, rows to preview, and why any failed. */
-function OrderPlansView(props: {
-  proposal: PlanProposal;
+/** One order's ranked plans as rows to pick from. */
+function PlanRows(props: {
   plans: OrderPlans;
-  s: NetworkSnapshot;
   selected: PlanSelection | null;
-  onSelect: (sel: PlanSelection | null) => void;
+  onSelect: (sel: PlanSelection) => void;
   what: (orderId: string) => string;
   at: (minute: number) => string;
-  approve: ApproveProps;
 }) {
   const { plans, at } = props;
   const c = plans.comparison;
   const baseline = c.options.find((o) => o.id === plans.baselineId);
   return (
-    <section className="min-w-0" data-testid={`plans-${c.orderId}`}>
-      <h3 className="text-sm font-semibold">
-        Plans for the {props.what(c.orderId)}
-      </h3>
-      {baseline ? (
-        <p className="mt-1 text-xs text-slate-700" data-testid="baseline">
-          Baseline, waiting it out: arrives {at(baseline.arrivals[0]!.eta)},{" "}
-          {lateText(baseline.arrivals[0]!.minutesLate)}, extra cost{" "}
-          {costText(baseline)}. Savings below are measured against it.
-        </p>
-      ) : (
-        <p className="mt-1 text-xs text-slate-700" data-testid="baseline">
-          Waiting it out is not possible, so there is no baseline to measure
-          savings against.
-        </p>
-      )}
-      {c.partial && (
-        <p className="mt-1 text-xs text-amber-800" data-testid="partial">
-          Some costs are unknown, so this comparison is partial: plans are
-          ranked by their known costs, and no saving is claimed for a plan with
-          unknown costs.
-        </p>
-      )}
+    <section
+      className="grid min-w-0 gap-2.5"
+      data-testid={`plans-${c.orderId}`}
+    >
+      <Label>Plans for the {props.what(c.orderId)}</Label>
       {plans.review && (
         <div
-          className="mt-2 rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-red-900"
+          className="rounded-2xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-900"
           data-testid="dispatch-review"
         >
-          <p className="font-medium">{plans.review.message}</p>
+          <p className="font-semibold">{plans.review.message}</p>
           <ul className="mt-1 list-disc pl-5">
             {plans.review.constraints.map((t) => (
               <li key={t}>{t}</li>
@@ -334,25 +401,17 @@ function OrderPlansView(props: {
           </ul>
         </div>
       )}
-      <ol className="mt-2 grid gap-2 text-sm">
-        {c.options.map((o, i) => {
+      <ol className="grid gap-2.5">
+        {c.options.map((o) => {
           const picked =
             props.selected?.orderId === c.orderId &&
             props.selected.optionId === o.id;
           const best = o.id === c.recommendedId;
-          const saving = savingText(
-            plans.againstBaseline.find((b) => b.optionId === o.id),
-          );
+          const worst = Math.max(0, ...o.arrivals.map((a) => a.minutesLate));
+          const eta = Math.max(...o.arrivals.map((a) => a.eta));
           return (
             <li
               key={o.id}
-              className={`min-w-0 rounded-xl border p-2 ${
-                picked
-                  ? "border-sky-400 bg-sky-50"
-                  : best
-                    ? "border-emerald-300 bg-emerald-50"
-                    : "border-slate-200"
-              }`}
               data-testid={`plan-row-${o.strategy}`}
               data-option={o.id}
               data-recommended={best}
@@ -361,67 +420,113 @@ function OrderPlansView(props: {
             >
               <button
                 type="button"
-                className="w-full cursor-pointer text-left"
                 aria-pressed={picked}
                 onClick={() =>
-                  props.onSelect(
-                    picked ? null : { orderId: c.orderId, optionId: o.id },
-                  )
+                  props.onSelect({ orderId: c.orderId, optionId: o.id })
                 }
+                className={`w-full cursor-pointer rounded-2xl p-4 text-left ${
+                  picked
+                    ? "border-2 border-emerald-600 bg-emerald-50"
+                    : "border border-line bg-white hover:border-slate-300"
+                } ${o.feasible ? "" : "opacity-70"}`}
               >
-                <span className="flex flex-wrap items-center gap-2">
-                  <span className="text-xs text-slate-500">{i + 1}.</span>
-                  <span className="font-medium">{o.title}</span>
-                  {best && (
-                    <Pill tone="emerald">
-                      {c.partial
-                        ? "Best known cost of those evaluated"
-                        : "Best of those evaluated"}
-                    </Pill>
-                  )}
-                  {!o.feasible && <Pill tone="red">Not possible</Pill>}
-                  {o.feasible && o.approvals.length > 0 && (
-                    <Pill tone="amber">Needs your approval</Pill>
-                  )}
+                <span className="flex items-start justify-between gap-2">
+                  <span className="font-semibold">{o.title}</span>
+                  <span className="flex flex-wrap justify-end gap-1">
+                    {!o.feasible ? (
+                      <Badge tone="bad">not possible</Badge>
+                    ) : worst === 0 ? (
+                      <Badge tone="ok">on time</Badge>
+                    ) : null}
+                    {best && (
+                      <Badge tone="info">
+                        {c.partial ? "best known cost" : "best cost"}
+                      </Badge>
+                    )}
+                    {o.id === plans.baselineId && !best && (
+                      <Badge tone="muted">baseline</Badge>
+                    )}
+                  </span>
                 </span>
-                <span
-                  className="mt-1 block text-xs text-slate-700"
-                  data-testid="plan-summary"
-                >
-                  {o.feasible
-                    ? `Arrives ${at(o.arrivals[0]!.eta)} · ${lateText(o.arrivals[0]!.minutesLate)} · extra cost ${costText(o)}${saving ? ` · ${saving}` : ""}`
-                    : (o.rejections[0]?.message ?? "Ruled out.")}
-                </span>
+                {o.feasible ? (
+                  <span
+                    className="mt-2.5 grid grid-cols-3 gap-2 text-sm"
+                    data-testid="plan-summary"
+                  >
+                    <span>
+                      <span className="block text-[11px] text-slate-500">
+                        Arrives
+                      </span>
+                      <span className="font-semibold">{at(eta)}</span>
+                    </span>
+                    <span>
+                      <span className="block text-[11px] text-slate-500">
+                        Late
+                      </span>
+                      <span
+                        className={`font-semibold ${worst > 0 ? "text-rose-700" : "text-emerald-700"}`}
+                      >
+                        {worst > 0 ? duration(worst) : "0 min"}
+                      </span>
+                    </span>
+                    <span>
+                      <span className="block text-[11px] text-slate-500">
+                        Extra cost
+                      </span>
+                      <span
+                        className={`font-semibold ${o.totalPaise < 0 ? "text-emerald-700" : ""}`}
+                      >
+                        {costText(o)}
+                      </span>
+                    </span>
+                  </span>
+                ) : (
+                  <span
+                    className="mt-1.5 block text-sm text-slate-600"
+                    data-testid="plan-summary"
+                  >
+                    {o.rejections[0]?.message ?? "Ruled out."}
+                  </span>
+                )}
               </button>
-              {picked && (
-                <PlanDetail
-                  proposal={props.proposal}
-                  plans={plans}
-                  option={o}
-                  s={props.s}
-                  what={props.what}
-                  at={at}
-                  approve={props.approve}
-                />
-              )}
             </li>
           );
         })}
       </ol>
+      {baseline ? (
+        <p className="text-xs text-slate-600" data-testid="baseline">
+          Savings are measured against waiting it out:{" "}
+          {at(baseline.arrivals[0]!.eta)},{" "}
+          {lateText(baseline.arrivals[0]!.minutesLate)}, {costText(baseline)}.
+        </p>
+      ) : (
+        <p className="text-xs text-slate-600" data-testid="baseline">
+          Waiting it out is not possible, so there is no baseline to measure
+          savings against.
+        </p>
+      )}
+      {c.partial && (
+        <p className="text-xs text-amber-800" data-testid="partial">
+          Some costs are unknown, so this comparison is partial: plans are
+          ranked by their known costs, and no saving is claimed for a plan with
+          unknown costs.
+        </p>
+      )}
       {plans.omitted > 0 && (
-        <p className="mt-1 text-xs text-slate-600">
+        <p className="text-xs text-slate-600">
           {plans.omitted} lower-ranked plan{plans.omitted === 1 ? "" : "s"} not
           shown.
         </p>
       )}
       {c.notOffered.length > 0 && (
         <ul
-          className="mt-2 grid gap-1 text-xs text-slate-600"
+          className="grid gap-1 text-xs text-slate-600"
           data-testid="not-offered"
         >
           {c.notOffered.map((n) => (
             <li key={`${n.strategy}-${n.reason}`}>
-              {NOT_OFFERED_LABEL[n.strategy]}: {n.reason}
+              Not offered, {NOT_OFFERED_LABEL[n.strategy].toLowerCase()}:{" "}
+              {n.reason}
             </li>
           ))}
         </ul>
@@ -529,7 +634,7 @@ function PenaltyWhatIf(props: {
 /**
  * The dispatcher's comparison: every plan for every order at risk, worked out
  * on the server from one frozen copy of the run and stored under a plan ID,
- * ranked best first. Clicking a row previews that plan on the map and lists
+ * ranked best first. Picking a row previews that plan on the map and shows
  * what it would change; the committed routes stay as they are.
  */
 export function PlanCompare(props: {
@@ -548,10 +653,13 @@ export function PlanCompare(props: {
   runBusy: boolean;
   onApprove: (optionId: string, accepted: string[]) => void;
   onCompetingOrder: (take: CompetingTake) => void;
+  /** The map, drawn with the selected plan as a preview. */
+  map: ReactNode;
+  /** Where approved plans and their receipts are listed. */
+  decisionsHref: string;
 }) {
   const { s, state, at, decision } = props;
   const p = state.proposal;
-  if (!p && !props.atRisk.length && !decision.approved) return null;
   const status = p ? proposalStatus(p, props.stateVersion, Date.now()) : null;
   const approve: ApproveProps = {
     status: status ?? "current",
@@ -560,29 +668,55 @@ export function PlanCompare(props: {
     onApprove: props.onApprove,
     onCompetingOrder: props.onCompetingOrder,
   };
-  const banner = (
-    <>
+  const moved = p ? props.minute - Math.floor(p.minute) : 0;
+  const order = p?.orders.find(
+    (o) => o.comparison.orderId === props.selected?.orderId,
+  );
+  const option = order?.comparison.options.find(
+    (o) => o.id === props.selected?.optionId,
+  );
+  const count = p?.orders.reduce((n, o) => n + o.comparison.options.length, 0);
+  const compareButton = (
+    <button
+      type="button"
+      className="inline-flex min-h-11 cursor-pointer items-center rounded-xl bg-ink px-5 text-sm font-semibold text-white disabled:opacity-50"
+      disabled={state.busy}
+      onClick={() => props.onCompare(p?.penalties ?? [])}
+      data-testid="compare-plans"
+    >
+      {state.busy
+        ? "Working out plans…"
+        : p
+          ? "Compare again"
+          : "Compare recovery plans"}
+    </button>
+  );
+
+  return (
+    <div className="grid min-w-0 gap-4" data-testid="plan-compare">
       {decision.approved && (
         <div
-          className="rounded-lg border border-emerald-300 bg-emerald-50 p-3 text-sm text-emerald-900"
+          className="rounded-2xl border border-emerald-300 bg-emerald-50 p-4 text-sm text-emerald-900"
           data-testid="approval-done"
         >
-          <p className="font-medium">Approved: {decision.approved.title}.</p>
+          <p className="font-semibold">Approved: {decision.approved.title}.</p>
           <p className="mt-1 text-xs [overflow-wrap:anywhere]">
             Saved at {at(decision.approved.minute)} with receipt{" "}
             <code>{shortId(decision.approved.receiptId)}</code> by request{" "}
-            <code>{decision.approved.requestId}</code>. The trucks now follow
-            it; see the decisions below the event log.
+            <code>{decision.approved.requestId}</code>.{" "}
+            <a href={props.decisionsHref}>See the receipt</a>
           </p>
         </div>
       )}
       {decision.refused && (
         <div
           role="alert"
-          className="rounded-lg border border-red-300 bg-red-50 p-3 text-sm text-red-900"
+          className="rounded-2xl border border-rose-300 bg-rose-50 p-4 text-sm text-rose-900"
           data-testid="approval-refused"
         >
-          <p className="font-medium">Not approved: {decision.refused.title}</p>
+          <p className="font-semibold">
+            Not approved: {decision.refused.title}
+          </p>
           <p className="mt-1 text-xs">{decision.refused.message}</p>
           {decision.refused.reasons.length > 0 && (
             <ul className="mt-1 list-disc pl-5 text-xs">
@@ -599,90 +733,71 @@ export function PlanCompare(props: {
           </p>
         </div>
       )}
-    </>
-  );
-  const moved = p ? props.minute - Math.floor(p.minute) : 0;
-  return (
-    <div className="mt-4 grid min-w-0 gap-3" data-testid="plan-compare">
-      {banner}
-      <div
-        className={`flex flex-wrap items-center gap-3 ${!p && !props.atRisk.length ? "hidden" : ""}`}
-      >
-        <button
-          type="button"
-          className="cursor-pointer rounded-lg bg-slate-900 px-4 py-2 text-sm text-white disabled:opacity-50"
-          disabled={state.busy}
-          onClick={() => props.onCompare(p?.penalties ?? [])}
-          data-testid="compare-plans"
-        >
-          {state.busy
-            ? "Working out plans…"
-            : p
-              ? "Compare again"
-              : "Compare recovery plans"}
-        </button>
-        <p className="min-w-0 flex-1 text-xs text-slate-600">
-          {p
-            ? "Click a plan to see it on the map and what it would change."
-            : "Work out every way to recover the orders at risk from the run as it stands now, ranked best first. Nothing changes until a plan is approved."}
-        </p>
+
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div className="min-w-0">
+          <Label>
+            {p
+              ? `Recovery plans · worked out at ${at(p.minute)}`
+              : "Recovery plans"}
+          </Label>
+          <h1 className="font-display mt-1.5 text-3xl font-bold tracking-tight">
+            {p && count
+              ? `${count} way${count === 1 ? "" : "s"} to recover. Nothing changes until you approve.`
+              : props.atRisk.length
+                ? "Work out every way to recover."
+                : "No order is at risk right now."}
+          </h1>
+        </div>
+        {(p || props.atRisk.length > 0) && compareButton}
       </div>
       {state.error && (
-        <p role="alert" className="text-xs text-red-700">
+        <p role="alert" className="text-sm text-rose-700">
           {state.error}
         </p>
       )}
-      {p && (
-        <>
-          <p
-            className="text-xs text-slate-500 [overflow-wrap:anywhere]"
-            data-testid="plan-meta"
-          >
-            Plan set <code>{shortId(p.planId)}</code> · worked out at{" "}
-            {at(p.minute)} from saved state version {p.stateVersion} · valid
-            until {new Date(p.expiresAt).toLocaleTimeString()} your time ·{" "}
-            {p.evaluated} plan{p.evaluated === 1 ? "" : "s"} evaluated · request{" "}
-            <code>{p.requestId}</code>
-            {p.penalties.length > 0 && (
-              <>
-                {" "}
-                <Pill tone="amber">What-if penalty</Pill>
-              </>
-            )}
-          </p>
-          {status !== "current" && (
-            <p className="text-xs text-amber-800" data-testid="plan-stale">
-              {status === "run-changed"
-                ? `The run has changed since (it is at state version ${props.stateVersion}). Compare again, or approve to have the plan checked against the run as it is now.`
-                : "These plans have expired and can no longer be approved. Compare again."}
-            </p>
-          )}
-          {status === "current" && moved >= 1 && (
-            <p className="text-xs text-amber-800" data-testid="plan-moved">
-              The clock has moved on {duration(moved)} since; the trucks are
-              further along now. Compare again for plans from where they are.
-            </p>
-          )}
-          {!p.orders.length && (
-            <p className="text-sm text-slate-700">
-              No order was at risk at {at(p.minute)}, so there was nothing to
-              recover.
-            </p>
-          )}
-          {p.orders.map((o) => (
-            <OrderPlansView
-              key={o.comparison.orderId}
-              proposal={p}
-              plans={o}
-              s={s}
-              selected={props.selected}
-              onSelect={props.onSelect}
-              what={props.what}
-              at={at}
-              approve={approve}
-            />
-          ))}
-          {p.orders.length > 0 && (
+      {p && status !== "current" && (
+        <p className="text-sm text-amber-800" data-testid="plan-stale">
+          {status === "run-changed"
+            ? `The run has changed since (it is at state version ${props.stateVersion}). Compare again, or approve to have the plan checked against the run as it is now.`
+            : "These plans have expired and can no longer be approved. Compare again."}
+        </p>
+      )}
+      {p && status === "current" && moved >= 1 && (
+        <p className="text-sm text-amber-800" data-testid="plan-moved">
+          The clock has moved on {duration(moved)} since; the trucks are further
+          along now. Compare again for plans from where they are.
+        </p>
+      )}
+
+      {!p && (
+        <section className="rounded-2xl border border-line bg-white p-6 text-sm text-slate-600">
+          {props.atRisk.length
+            ? "Plans are worked out on the server from the run as it stands now: waiting, other routes, another warehouse, a passing truck and a split order, each priced and timed."
+            : "Add fog from the Fog screen, and any order it puts at risk can be recovered here."}
+        </section>
+      )}
+
+      {p && !p.orders.length && (
+        <p className="text-sm text-slate-700">
+          No order was at risk at {at(p.minute)}, so there was nothing to
+          recover.
+        </p>
+      )}
+
+      {p && p.orders.length > 0 && (
+        <div className="flex flex-wrap items-start gap-5">
+          <div className="grid min-w-0 flex-[1_1_320px] gap-5 lg:max-w-[420px]">
+            {p.orders.map((o) => (
+              <PlanRows
+                key={o.comparison.orderId}
+                plans={o}
+                selected={props.selected}
+                onSelect={props.onSelect}
+                what={props.what}
+                at={at}
+              />
+            ))}
             <PenaltyWhatIf
               key={p.planId}
               s={s}
@@ -692,26 +807,61 @@ export function PlanCompare(props: {
               what={props.what}
               onCompare={props.onCompare}
             />
-          )}
-          <details className="text-xs text-slate-700" data-testid="rank-note">
-            <summary className="cursor-pointer text-slate-500 underline decoration-dotted">
-              How plans are ranked
-            </summary>
-            <p className="mt-2 max-w-3xl">
-              Every kind of plan is worked out from the same copy of the run:
-              waiting, other routes, another warehouse, a passing truck and a
-              split order. A plan that breaks a hard rule (a closed road, too
-              little free stock, no free truck, another hard deadline missed,
-              arriving after the day ends) is ruled out and its reasons are
-              shown. The rest are ranked by how many priority orders they leave
-              undelivered today, then by extra cost, then by total lateness
-              across every order they touch, and finally by a fixed plan ID, so
-              the same input always gives the same order. The first is the best
-              of the plans evaluated here, not a guaranteed best. Lateness is
-              already priced by each order&apos;s late penalty.
+            <details className="text-xs text-slate-700" data-testid="rank-note">
+              <summary className="cursor-pointer text-slate-500 underline decoration-dotted">
+                How plans are ranked
+              </summary>
+              <p className="mt-2">
+                Every kind of plan is worked out from the same copy of the run:
+                waiting, other routes, another warehouse, a passing truck and a
+                split order. A plan that breaks a hard rule (a closed road, too
+                little free stock, no free truck, another hard deadline missed,
+                arriving after the day ends) is ruled out and its reasons are
+                shown. The rest are ranked by how many priority orders they
+                leave undelivered today, then by extra cost, then by total
+                lateness, and finally by a fixed plan ID, so the same input
+                always gives the same order. The first is the best of the plans
+                evaluated here, not a guaranteed best. Lateness is priced by
+                each order&apos;s late penalty. The page opens on the earliest
+                plan that keeps every deadline, when there is one.
+              </p>
+            </details>
+            <p
+              className="text-xs text-slate-500 [overflow-wrap:anywhere]"
+              data-testid="plan-meta"
+            >
+              Plan set <code>{shortId(p.planId)}</code> · state version{" "}
+              {p.stateVersion} · valid until{" "}
+              {new Date(p.expiresAt).toLocaleTimeString()} your time ·{" "}
+              {p.evaluated} evaluated · request <code>{p.requestId}</code>
+              {p.penalties.length > 0 && (
+                <>
+                  {" "}
+                  <Badge tone="warn">What-if penalty</Badge>
+                </>
+              )}
             </p>
-          </details>
-        </>
+          </div>
+          <div className="min-w-0 flex-[999_1_560px]">
+            {order && option ? (
+              <PlanDetail
+                proposal={p}
+                plans={order}
+                option={option}
+                s={s}
+                what={props.what}
+                at={at}
+                approve={approve}
+                map={props.map}
+              />
+            ) : (
+              <section className="rounded-2xl border border-line bg-white p-6 text-sm text-slate-600">
+                Pick a plan on the left to see it on the map and what it would
+                change.
+              </section>
+            )}
+          </div>
+        </div>
       )}
       <HowCosts card={RECOVERY_CONTEXT.rates} s={s} />
     </div>

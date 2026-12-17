@@ -70,6 +70,7 @@ export default function RunMap({
   impacts,
   minute,
   preview = null,
+  height = "h-[480px]",
 }: {
   synced: Synced;
   /** State at the current whole minute, for route and fog highlights. */
@@ -78,6 +79,8 @@ export default function RunMap({
   minute: number;
   /** A plan being previewed, drawn in its own layers over the committed routes. */
   preview?: MapPreview | null;
+  /** Tailwind height class for the map area. */
+  height?: string;
 }) {
   const [selected, setSelected] = useState<string | null>(null);
   const at = (m: number) => clockAt(m, synced.run.clockStartLabel);
@@ -449,9 +452,9 @@ export default function RunMap({
   }, [roles, status]);
 
   return (
-    <section className="overflow-hidden rounded-2xl bg-white shadow-sm">
+    <section className="overflow-hidden rounded-2xl border border-line bg-white">
       {/* Sized with h-full, not absolute inset-0: MapLibre's CSS sets position: relative on its container. */}
-      <div className="relative h-[480px]">
+      <div className={`relative ${height}`}>
         <div ref={container} className="h-full w-full" data-testid="map" />
         {details && (
           <div

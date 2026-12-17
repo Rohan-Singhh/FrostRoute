@@ -3,8 +3,8 @@ import {
   lazy,
   useCallback,
   useEffect,
+  useRef,
   useState,
-  type ReactNode,
 } from "react";
 import {
   apiBase,
@@ -29,9 +29,9 @@ import { forgetRun, loadSavedRun, saveRun, type SavedRun } from "./runStore";
 import { NetworkPanel } from "./panels/NetworkPanel";
 import { EventLog } from "./panels/EventLog";
 import { FogPanel, type FogRequest } from "./panels/FogPanel";
-import { StoryPanel } from "./panels/StoryPanel";
 import {
   PlanCompare,
+  firstToShow,
   type CompetingTake,
   type DecisionState,
   type PlanSelection,
@@ -42,6 +42,12 @@ import { clockAt } from "./format";
 import { orderLines } from "./story";
 import { RunControls, type Command } from "./RunControls";
 import { sync, useLiveState, useWholeMinute, type Synced } from "./live";
+import { go, hrefFor, useRoute, type Route } from "./router";
+import { DayTimeline, TopBar } from "./ui";
+import { Overview } from "./screens/Overview";
+import { Scenario } from "./screens/Scenario";
+import { Live } from "./screens/Live";
+import { Decisions } from "./screens/Decisions";
 
 // The map library is large; load it after the rest of the page.
 const RunMap = lazy(() => import("./map/RunMap"));
@@ -73,37 +79,36 @@ function HealthChip() {
   return (
     <span
       role="status"
-      className={`rounded-full px-3 py-1 text-xs font-medium ${
+      className={`hidden rounded-full px-3 py-1 text-xs font-medium xl:inline ${
         !health
           ? "bg-slate-100 text-slate-600"
           : ok
             ? "bg-emerald-100 text-emerald-800"
-            : "bg-red-100 text-red-800"
+            : "bg-rose-100 text-rose-800"
       }`}
-      title={apiBase || "same origin"}
+      title={`${label} (${apiBase || "same origin"})`}
     >
       {label}
     </span>
   );
 }
 
-/** A closed-by-default section for detail a first-time visitor can skip. */
-function Fold(props: { title: string; testId: string; children: ReactNode }) {
-  return (
-    <details className="group" data-testid={props.testId}>
-      <summary className="cursor-pointer rounded-2xl bg-white px-5 py-3 text-sm font-semibold shadow-sm select-none">
-        {props.title}
-      </summary>
-      <div className="mt-3 grid min-w-0 gap-5">{props.children}</div>
-    </details>
-  );
-}
+const MapFallback = ({ height }: { height: string }) => (
+  <div
+    className={`${height} rounded-2xl border border-line bg-white p-4 text-sm text-slate-500`}
+  >
+    Loading map…
+  </div>
+);
 
-function RunScreen(props: {
+/** The screens of an open run. Plans and decisions live here, so they survive moving between screens. */
+function RunWorkspace(props: {
+  route: Route;
   synced: Synced;
   notice?: string;
   busy: boolean;
   onCommand: (c: Command) => void;
+  onStartDay: (fog: FogRequest | null) => Promise<boolean>;
   onFog: (request: FogRequest) => Promise<boolean>;
   onPlans: (penalties: PenaltyOverride[]) => Promise<PlansResult | null>;
   onApprove: (
@@ -114,7 +119,7 @@ function RunScreen(props: {
   onCompetingOrder: (take: CompetingTake) => Promise<boolean>;
   onNewRun: () => void;
 }) {
-  const { synced } = props;
+  const { synced, route } = props;
   const run = synced.run;
   const minute = useWholeMinute(synced);
   const live = useLiveState(run, minute);
@@ -134,40 +139,34 @@ function RunScreen(props: {
   const at = (m: number) => clockAt(m, run.clockStartLabel);
   const lines = orderLines(live.snapshot, live.impacts);
   const what = (id: string) => lines.find((l) => l.orderId === id)?.what ?? id;
+  const atRisk = live.impacts
+    .filter((i) => i.status === "threatened")
+    .map((i) => i.orderId);
+  const fogName = (id: string) =>
+    live.snapshot.fogZones.find((z) => z.id === id)?.name ?? id;
+
+  /** Shows a proposal opened on its first plan to show, so the map previews it. */
+  function show(proposal: PlanProposal, orderId?: string) {
+    const c =
+      proposal.orders.find((o) => o.comparison.orderId === orderId)
+        ?.comparison ?? proposal.orders[0]?.comparison;
+    const first = c ? firstToShow(c) : null;
+    setPlans({ proposal, busy: false, error: null });
+    setSelected(c && first ? { orderId: c.orderId, optionId: first } : null);
+  }
 
   async function compare(penalties: PenaltyOverride[]) {
     setPlans((p) => ({ ...p, busy: true, error: null }));
     setDecision({ busy: false, approved: null, refused: null });
     const result = await props.onPlans(penalties);
-    if (result?.kind === "plans") {
-      const first = result.proposal.orders[0]?.comparison;
-      setPlans({ proposal: result.proposal, busy: false, error: null });
-      // Start on the best plan, so the map shows it straight away.
-      setSelected(
-        first?.recommendedId
-          ? { orderId: first.orderId, optionId: first.recommendedId }
-          : null,
-      );
-    } else {
+    if (result?.kind === "plans") show(result.proposal);
+    else {
       setPlans((p) => ({
         ...p,
         busy: false,
         error: result && "detail" in result ? result.detail : null,
       }));
     }
-  }
-
-  /** Shows a proposal with its best plan picked, so the map previews it. */
-  function show(proposal: PlanProposal, orderId?: string) {
-    const c =
-      proposal.orders.find((o) => o.comparison.orderId === orderId)
-        ?.comparison ?? proposal.orders[0]?.comparison;
-    setPlans({ proposal, busy: false, error: null });
-    setSelected(
-      c?.recommendedId
-        ? { orderId: c.orderId, optionId: c.recommendedId }
-        : null,
-    );
   }
 
   async function approve(optionId: string, accepted: string[]) {
@@ -186,6 +185,7 @@ function RunScreen(props: {
         approved: result.result.receipt,
         refused: null,
       });
+      go("decisions");
     } else if (result?.kind === "refused") {
       const r = result.refusal;
       const attempt: RefusedAttempt = {
@@ -228,140 +228,181 @@ function RunScreen(props: {
         }
       : null;
 
+  const map = (height: string, withPreview: boolean) => (
+    <Suspense fallback={<MapFallback height={height} />}>
+      <RunMap
+        synced={synced}
+        live={live.snapshot}
+        impacts={live.impacts}
+        minute={minute}
+        preview={withPreview ? preview : null}
+        height={height}
+      />
+    </Suspense>
+  );
+
+  const log = (
+    <DecisionLog
+      run={run}
+      s={live.snapshot}
+      refused={refused}
+      what={what}
+      at={at}
+    />
+  );
+
   return (
     <>
-      <section className="mt-6 flex flex-wrap items-start justify-between gap-4 rounded-2xl bg-white p-5 shadow-sm">
-        <div className="min-w-0">
-          <h2 className="text-xl font-semibold">{run.title}</h2>
-          <p className="mt-1 max-w-3xl text-sm text-slate-700">
-            When winter fog slows trucks, FrostRoute shows which deliveries will
-            miss their deadlines, by how much, and what each way to recover
-            would cost. Press Play, add fog, and watch the orders.
-          </p>
-          <p className="mt-1 text-xs text-slate-500">
-            Run <code data-testid="run-id">{run.runId}</code> · expires{" "}
-            {new Date(run.expiresAt).toLocaleString()}
-          </p>
-          <p className="mt-2 max-w-3xl text-xs text-slate-600">
-            <span className="mr-1 rounded bg-amber-100 px-1.5 py-0.5 font-medium text-amber-800">
-              Simulated
-            </span>
-            {run.provenance}
-          </p>
-        </div>
-        <button
-          className="cursor-pointer rounded-lg border border-slate-300 px-3 py-1.5 text-sm disabled:opacity-50"
-          disabled={props.busy}
-          onClick={props.onNewRun}
+      <TopBar
+        route={route}
+        hasRun
+        clock={
+          <RunControls
+            run={run}
+            minute={minute}
+            busy={props.busy}
+            onCommand={props.onCommand}
+          />
+        }
+        status={<HealthChip />}
+      />
+      {(route === "live" || route === "plans") && (
+        <DayTimeline
+          minute={minute}
+          horizon={run.horizonMinute}
+          at={at}
+          headline={lines[0]?.impact}
+          disruptions={live.snapshot.disruptions}
+          fogName={fogName}
+        />
+      )}
+      {props.notice && (
+        <p
+          role="alert"
+          className="mx-auto max-w-[1440px] px-4 pt-4 text-sm text-amber-700 sm:px-8"
         >
-          New run
-        </button>
-      </section>
+          {props.notice}
+        </p>
+      )}
 
-      <div className="mt-5 grid min-w-0 grid-cols-1 gap-5">
-        <RunControls
+      {route === "scenario" && (
+        <Scenario
           run={run}
+          live={live.snapshot}
           minute={minute}
           busy={props.busy}
-          onCommand={props.onCommand}
+          onStart={props.onStartDay}
         />
-        {props.notice && (
-          <p role="alert" className="text-sm text-amber-700">
-            {props.notice}
-          </p>
-        )}
-        <StoryPanel
+      )}
+
+      {route === "live" && (
+        <Live
           run={run}
           live={live.snapshot}
           impacts={live.impacts}
-          plans={
-            <PlanCompare
-              s={live.snapshot}
-              stateVersion={run.stateVersion}
+          inventory={live.inventory}
+          minute={minute}
+          plansBusy={plans.busy}
+          onOpenPlans={() => {
+            go("plans");
+            void compare(plans.proposal?.penalties ?? []);
+          }}
+          map={map("h-[440px] sm:h-[520px]", false)}
+          eventLog={
+            <EventLog run={run} live={live.snapshot} pending={live.pending} />
+          }
+          fogPanel={
+            <div className="rounded-2xl border border-line bg-white p-5">
+              <FogPanel
+                run={run}
+                live={live.snapshot}
+                minute={minute}
+                busy={props.busy}
+                onFog={props.onFog}
+              />
+            </div>
+          }
+          details={
+            <NetworkPanel
+              run={run}
+              snapshot={live.snapshot}
+              inventory={live.inventory}
+              impacts={live.impacts}
               minute={minute}
-              atRisk={live.impacts
-                .filter((i) => i.status === "threatened")
-                .map((i) => i.orderId)}
-              state={plans}
-              selected={selected}
-              onSelect={setSelected}
-              onCompare={(penalties) => void compare(penalties)}
-              what={what}
-              at={at}
-              decision={decision}
-              runBusy={props.busy}
-              onApprove={(optionId, accepted) =>
-                void approve(optionId, accepted)
-              }
-              onCompetingOrder={(take) => void props.onCompetingOrder(take)}
             />
           }
         />
-        <FogPanel
-          run={run}
-          live={live.snapshot}
-          minute={minute}
-          busy={props.busy}
-          onFog={props.onFog}
-        />
-        <Suspense
-          fallback={
-            <div className="h-[460px] rounded-2xl bg-white p-4 text-sm text-slate-500 shadow-sm">
-              Loading map…
-            </div>
-          }
-        >
-          <RunMap
-            synced={synced}
-            live={live.snapshot}
-            impacts={live.impacts}
+      )}
+
+      {route === "plans" && (
+        <main className="mx-auto max-w-[1440px] px-4 py-6 sm:px-8">
+          <PlanCompare
+            s={live.snapshot}
+            stateVersion={run.stateVersion}
             minute={minute}
-            preview={preview}
+            atRisk={atRisk}
+            state={plans}
+            selected={selected}
+            onSelect={setSelected}
+            onCompare={(penalties) => void compare(penalties)}
+            what={what}
+            at={at}
+            decision={decision}
+            runBusy={props.busy}
+            onApprove={(optionId, accepted) => void approve(optionId, accepted)}
+            onCompetingOrder={(take) => void props.onCompetingOrder(take)}
+            map={map("h-[340px]", true)}
+            decisionsHref={hrefFor("decisions")}
           />
-        </Suspense>
-        <EventLog run={run} live={live.snapshot} pending={live.pending} />
-        <DecisionLog
-          run={run}
-          s={live.snapshot}
-          refused={refused}
-          what={what}
-          at={at}
-        />
-        <Fold
-          testId="network-details"
-          title="Network details: stock ledger, warehouses, trucks, orders and shipments"
-        >
-          <NetworkPanel
-            run={run}
-            snapshot={live.snapshot}
-            inventory={live.inventory}
-            impacts={live.impacts}
-            minute={minute}
-          />
-        </Fold>
-      </div>
+        </main>
+      )}
+
+      {route === "decisions" && (
+        <Decisions run={run} live={live.snapshot} what={what} log={log} />
+      )}
+
+      {route === "overview" && (
+        <Overview hasRun busy={props.busy} onStart={props.onNewRun} />
+      )}
+
+      <footer className="mx-auto max-w-[1440px] px-4 pt-6 pb-10 text-xs text-slate-500 sm:px-8">
+        <span className="mr-1 rounded bg-amber-100 px-1.5 py-0.5 font-medium text-amber-800">
+          Simulated
+        </span>
+        {run.provenance} Run <code data-testid="run-id">{run.runId}</code> ·
+        expires {new Date(run.expiresAt).toLocaleString()}
+      </footer>
     </>
   );
 }
 
 export default function App() {
+  const route = useRoute();
   const [state, setState] = useState<RunState>({ kind: "loading" });
   const [busy, setBusy] = useState(false);
+  // The state as of the last command, so commands sent back to back each
+  // carry the version the one before produced, not the one on screen.
+  const latest = useRef(state);
+  latest.current = state;
+  const update = (next: RunState) => {
+    latest.current = next;
+    setState(next);
+  };
 
   const open = useCallback(async (signal: AbortSignal, notice?: string) => {
     const saved = loadSavedRun();
-    if (!saved) return setState({ kind: "none" });
+    if (!saved) return update({ kind: "none" });
     const result = await getRun(saved.runId, saved.token, signal);
     if (signal.aborted) return;
     if (result.kind === "run") {
-      setState({ kind: "ready", synced: sync(result.run), saved, notice });
+      update({ kind: "ready", synced: sync(result.run), saved, notice });
     } else if (result.kind === "gone") {
       forgetRun();
-      setState({
+      update({
         kind: "none",
         notice: `Your previous run is no longer available (${result.detail}).`,
       });
-    } else setState({ kind: "error", detail: result.detail });
+    } else update({ kind: "error", detail: result.detail });
   }, []);
 
   useEffect(() => {
@@ -375,26 +416,28 @@ export default function App() {
     const result = await createRun(FIXTURE);
     setBusy(false);
     if (result.kind === "error") {
-      return setState({ kind: "error", detail: result.detail });
+      return update({ kind: "error", detail: result.detail });
     }
     const saved = {
       runId: result.created.run.runId,
       token: result.created.token,
     };
     saveRun(saved);
-    setState({ kind: "ready", synced: sync(result.created.run), saved });
+    update({ kind: "ready", synced: sync(result.created.run), saved });
+    go("scenario");
   }
 
-  /** Sends a change to the run at its current version. True when it was applied. */
+  /** Sends a change to the run at its latest version. True when it was applied. */
   async function change(
     send: (saved: SavedRun, expectedVersion: number) => Promise<CommandResult>,
   ): Promise<boolean> {
-    if (state.kind !== "ready") return false;
+    const current = latest.current;
+    if (current.kind !== "ready") return false;
     setBusy(true);
-    const result = await send(state.saved, state.synced.run.stateVersion);
+    const result = await send(current.saved, current.synced.run.stateVersion);
     setBusy(false);
     if (result.kind === "run") {
-      setState({ ...state, synced: sync(result.run), notice: undefined });
+      update({ ...current, synced: sync(result.run), notice: undefined });
       return true;
     }
     if (result.kind === "conflict") {
@@ -405,9 +448,9 @@ export default function App() {
       );
     } else if (result.kind === "gone") {
       forgetRun();
-      setState({ kind: "none", notice: result.detail });
+      update({ kind: "none", notice: result.detail });
     } else {
-      setState({ ...state, notice: result.detail });
+      update({ ...current, notice: result.detail });
     }
     return false;
   }
@@ -417,15 +460,36 @@ export default function App() {
       sendClock(saved.runId, saved.token, { ...c, expectedVersion }),
     );
 
-  /** Asks the server to rank plans for the run at the version on screen. */
+  const addFog = (request: FogRequest) =>
+    change((saved, expectedVersion) =>
+      sendFog(saved.runId, saved.token, { ...request, expectedVersion }),
+    );
+
+  /** The scenario screen's button: the fog first, then the clock, then the live view. */
+  async function startDay(fog: FogRequest | null): Promise<boolean> {
+    if (fog && !(await addFog(fog))) return false;
+    const now = latest.current;
+    if (now.kind === "ready" && !now.synced.run.clock.running) {
+      if (!(await command({ action: "play" }))) return false;
+    }
+    go("live");
+    return true;
+  }
+
+  /** Asks the server to rank plans for the run at its latest version. */
   async function plans(
     penalties: PenaltyOverride[],
   ): Promise<PlansResult | null> {
-    if (state.kind !== "ready") return null;
-    const result = await requestPlans(state.saved.runId, state.saved.token, {
-      expectedVersion: state.synced.run.stateVersion,
-      ...(penalties.length ? { penalties } : {}),
-    });
+    const current = latest.current;
+    if (current.kind !== "ready") return null;
+    const result = await requestPlans(
+      current.saved.runId,
+      current.saved.token,
+      {
+        expectedVersion: current.synced.run.stateVersion,
+        ...(penalties.length ? { penalties } : {}),
+      },
+    );
     if (result.kind === "conflict") {
       await open(
         new AbortController().signal,
@@ -433,7 +497,7 @@ export default function App() {
       );
     } else if (result.kind === "gone") {
       forgetRun();
-      setState({ kind: "none", notice: result.detail });
+      update({ kind: "none", notice: result.detail });
     }
     return result;
   }
@@ -448,32 +512,33 @@ export default function App() {
     optionId: string,
     accepted: string[],
   ): Promise<ApproveResult | null> {
-    if (state.kind !== "ready") return null;
+    const current = latest.current;
+    if (current.kind !== "ready") return null;
     const body = {
       idempotencyKey: crypto.randomUUID(),
       optionId,
-      expectedVersion: state.synced.run.stateVersion,
+      expectedVersion: current.synced.run.stateVersion,
       ...(accepted.length ? { acceptedApprovals: accepted } : {}),
     };
     const send = () =>
-      approvePlan(state.saved.runId, state.saved.token, planId, body);
+      approvePlan(current.saved.runId, current.saved.token, planId, body);
     let result = await send();
     if (result.kind === "network") result = await send();
     if (result.kind === "approved") {
-      setState({
-        ...state,
+      update({
+        ...current,
         synced: sync(result.result.run),
         notice: undefined,
       });
     } else if (result.kind === "refused" && result.refusal.run) {
-      setState({
-        ...state,
+      update({
+        ...current,
         synced: sync(result.refusal.run),
         notice: undefined,
       });
     } else if (result.kind === "gone") {
       forgetRun();
-      setState({ kind: "none", notice: result.detail });
+      update({ kind: "none", notice: result.detail });
     }
     return result;
   }
@@ -489,74 +554,53 @@ export default function App() {
       }),
     );
 
-  const addFog = (request: FogRequest) =>
-    change((saved, expectedVersion) =>
-      sendFog(saved.runId, saved.token, { ...request, expectedVersion }),
+  const newRun = () => {
+    forgetRun();
+    void startRun();
+  };
+
+  if (state.kind === "ready") {
+    return (
+      <RunWorkspace
+        key={state.synced.run.runId}
+        route={route}
+        synced={state.synced}
+        notice={state.notice}
+        busy={busy}
+        onCommand={(c) => void command(c)}
+        onStartDay={startDay}
+        onFog={addFog}
+        onPlans={plans}
+        onApprove={approve}
+        onCompetingOrder={competingOrder}
+        onNewRun={newRun}
+      />
     );
+  }
 
   return (
-    <main className="mx-auto min-h-screen max-w-6xl min-w-0 p-4 sm:p-8">
-      <header className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <p className="text-xs font-semibold tracking-widest text-slate-500 uppercase">
-            Winter freight recovery
-          </p>
-          <h1 className="text-3xl font-bold tracking-tight">FrostRoute</h1>
-        </div>
-        <HealthChip />
-      </header>
-
-      {state.kind === "loading" && (
-        <p className="mt-10 text-slate-500">Opening your run…</p>
-      )}
-
-      {(state.kind === "none" || state.kind === "error") && (
-        <section className="mt-8 max-w-xl rounded-2xl bg-white p-8 shadow-sm">
-          <h2 className="text-xl font-semibold">Start a demo run</h2>
-          <p className="mt-2 text-sm text-slate-600">
-            You dispatch for a fictional distributor moving winter supplies on
-            real roads from Delhi to Lucknow and Jaipur. Start the day, let fog
-            hit the Yamuna Expressway, and see which deliveries it puts at risk.
-          </p>
-          <p className="mt-2 text-sm text-slate-600">
-            A run is your own copy of the network: nobody else can see or change
-            it, and it expires after 24 hours.
-          </p>
-          {state.kind === "none" && state.notice && (
-            <p className="mt-3 text-sm text-amber-700">{state.notice}</p>
-          )}
-          {state.kind === "error" && (
-            <p role="alert" className="mt-3 text-sm text-red-700">
-              {state.detail}
-            </p>
-          )}
-          <button
-            className="mt-6 cursor-pointer rounded-lg bg-slate-900 px-4 py-2 text-sm text-white disabled:opacity-50"
-            disabled={busy}
-            onClick={startRun}
-          >
-            {busy ? "Creating…" : "Start a run"}
-          </button>
-        </section>
-      )}
-
-      {state.kind === "ready" && (
-        <RunScreen
-          key={state.synced.run.runId}
-          synced={state.synced}
-          notice={state.notice}
+    <>
+      <TopBar route="overview" hasRun={false} status={<HealthChip />} />
+      {state.kind === "loading" ? (
+        <p className="mx-auto max-w-[1240px] px-8 py-10 text-slate-500">
+          Opening your run…
+        </p>
+      ) : (
+        <Overview
+          hasRun={false}
           busy={busy}
-          onCommand={(c) => void command(c)}
-          onFog={addFog}
-          onPlans={plans}
-          onApprove={approve}
-          onCompetingOrder={competingOrder}
-          onNewRun={() => {
-            forgetRun();
-            void startRun();
-          }}
+          notice={
+            state.kind === "none"
+              ? (state.notice ??
+                (route !== "overview"
+                  ? "Start a run first: it creates your own copy of the network."
+                  : undefined))
+              : undefined
+          }
+          error={state.kind === "error" ? state.detail : undefined}
+          onStart={() => void startRun()}
         />
       )}
-    </main>
+    </>
   );
 }

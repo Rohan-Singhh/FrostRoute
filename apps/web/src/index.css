@@ -1,6 +1,15 @@
 @import "tailwindcss";
+
+@theme {
+  --font-sans: "Inter", system-ui, sans-serif;
+  --font-display: "Space Grotesk", "Inter", system-ui, sans-serif;
+  --color-page: #f5f5f0;
+  --color-line: #e7e7df;
+  --color-ink: #0f172a;
+}
+
 body {
-  font-family: system-ui, sans-serif;
-  background: #eff4f8;
-  color: #142b40;
+  font-family: var(--font-sans);
+  background: var(--color-page);
+  color: var(--color-ink);
 }

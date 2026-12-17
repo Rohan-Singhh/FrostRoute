@@ -89,8 +89,9 @@ function quantity(line: CostLine): string {
   }
 }
 
-/** "Extra distance, Truck 1: 120 km at ₹12 per km = ₹1,440". */
-export function lineText(line: CostLine): string {
+/** "120 km at ₹12 per km", or "" for a flat amount. */
+export function lineDetail(line: CostLine): string {
+  if (line.quantity === 0) return "";
   const rate =
     line.ratePaise === null
       ? "an unknown rate"
@@ -101,10 +102,17 @@ export function lineText(line: CostLine): string {
             line.ratePer,
             QUANTITY_RATE_UNIT[line.unit],
           );
+  return `${quantity(line)} at ${rate}`;
+}
+
+/** "Extra distance, Truck 1: 120 km at ₹12 per km = ₹1,440". */
+export function lineText(line: CostLine): string {
   const amount =
     line.amountPaise === null ? "unknown" : money(line.amountPaise);
-  if (line.quantity === 0) return `${line.label}: ${amount}`;
-  return `${line.label}: ${quantity(line)} at ${rate} = ${amount}`;
+  const detail = lineDetail(line);
+  return detail
+    ? `${line.label}: ${detail} = ${amount}`
+    : `${line.label}: ${amount}`;
 }
 
 export const BASIS_LABEL: Record<RateBasis, string> = {

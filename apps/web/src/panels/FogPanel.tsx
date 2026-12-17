@@ -23,13 +23,13 @@ export interface FogRequest {
   effect: FogEffect;
 }
 
-const EFFECTS: Record<string, FogEffect> = {
+export const EFFECTS: Record<string, FogEffect> = {
   "slow-40": { type: "slowdown", speedPercent: 40 },
   "slow-60": { type: "slowdown", speedPercent: 60 },
   "slow-25": { type: "slowdown", speedPercent: 25 },
   closure: { type: "closure" },
 };
-const EFFECT_LABELS: Record<string, string> = {
+export const EFFECT_LABELS: Record<string, string> = {
   "slow-40": "Dense: 40% speed",
   "slow-60": "Moderate: 60% speed",
   "slow-25": "Very dense: 25% speed",

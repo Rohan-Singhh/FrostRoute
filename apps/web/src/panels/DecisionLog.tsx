@@ -6,7 +6,7 @@ import type {
 } from "../../../../packages/contracts/src/index";
 import { duration, money } from "../costs";
 import { onArrivalText, receiptStockText, shortId } from "../plans";
-import { Pill } from "./NetworkPanel";
+import { Badge } from "../ui";
 
 /** An approval the server refused. Nothing was saved, so only this browser knows of it. */
 export interface RefusedAttempt {
@@ -39,7 +39,7 @@ function Receipt(props: {
     >
       <p className="flex flex-wrap items-center gap-2">
         <span className="text-slate-500 tabular-nums">{at(r.minute)}</span>
-        <Pill tone="emerald">Approved</Pill>
+        <Badge tone="ok">Approved</Badge>
         <span className="font-medium">{r.title}</span>
       </p>
       <ul className="list-disc pl-5 text-xs text-slate-700">
@@ -93,10 +93,10 @@ export function DecisionLog(props: {
   const refused = [...props.refused].reverse();
   return (
     <section
-      className="min-w-0 rounded-2xl bg-white p-5 shadow-sm"
+      className="min-w-0 rounded-2xl border border-line bg-white p-5"
       data-testid="decision-log"
     >
-      <h2 className="text-lg font-semibold">Decisions</h2>
+      <h2 className="font-display text-xl font-semibold">Decision log</h2>
       <p className="mt-1 max-w-3xl text-xs text-slate-600">
         Approving a plan saves its changes, a receipt and an entry in the event
         log in one step: all of it is saved, or none of it. Each request ID
@@ -139,7 +139,7 @@ export function DecisionLog(props: {
                   <span className="text-slate-500 tabular-nums">
                     {props.at(a.minute)}
                   </span>
-                  <Pill tone="red">Refused</Pill>
+                  <Badge tone="bad">Refused</Badge>
                   <span className="font-medium">{a.title}</span>
                 </p>
                 <p className="text-xs text-slate-700">{a.message}</p>
