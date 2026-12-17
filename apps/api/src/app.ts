@@ -103,6 +103,15 @@ export function createApi(deps: {
     for (const { pattern, methods } of routes) {
       const match = pattern.exec(request.path);
       if (!match) continue;
+      // CORS preflight. The catch-all route sends OPTIONS here; API Gateway
+      // adds the CORS headers, and only for allowed origins.
+      if (request.method === "OPTIONS") {
+        return {
+          statusCode: 204,
+          body: null,
+          headers: { allow: [...Object.keys(methods), "OPTIONS"].join(", ") },
+        };
+      }
       const handler = methods[request.method];
       if (!handler) {
         const allow = Object.keys(methods).join(", ");
@@ -146,6 +155,13 @@ export function createApi(deps: {
         status: result.statusCode,
         durationMs: Date.now() - started,
       });
+      if (result.statusCode === 204) {
+        return {
+          statusCode: 204,
+          headers: { "x-request-id": request.requestId, ...result.headers },
+          body: "",
+        };
+      }
       return {
         statusCode: result.statusCode,
         headers: {

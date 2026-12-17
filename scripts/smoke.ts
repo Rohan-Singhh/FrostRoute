@@ -151,23 +151,57 @@ const badFixture = await fetch(apiUrl + "/runs", {
 });
 check("unknown fixture is rejected (400)", badFixture.status === 400);
 
-const preflight = await fetch(
-  apiUrl + "/runs/00000000-0000-4000-8000-000000000000",
-  {
+// Browsers send a preflight before POST /runs (JSON body) and GET /runs/{id}
+// (token header). It must be a 2xx with the CORS headers, or the browser blocks the call.
+async function preflight(
+  path: string,
+  method: string,
+  header: string,
+  origin: string,
+) {
+  const response = await fetch(apiUrl + path, {
     method: "OPTIONS",
     headers: {
-      origin: "http://localhost:5173",
-      "access-control-request-method": "GET",
-      "access-control-request-headers": RUN_TOKEN_HEADER,
+      origin,
+      "access-control-request-method": method,
+      "access-control-request-headers": header,
     },
     signal: AbortSignal.timeout(10_000),
-  },
+  });
+  const allowOrigin = response.headers.get("access-control-allow-origin");
+  const allowHeaders = (
+    response.headers.get("access-control-allow-headers") ?? ""
+  ).toLowerCase();
+  return {
+    ok: response.ok,
+    status: response.status,
+    allowOrigin,
+    allowHeaders,
+  };
+}
+
+const browserOrigin = webOrigin ?? "http://localhost:5173";
+const sampleRun = "/runs/00000000-0000-4000-8000-000000000000";
+for (const [path, method, header] of [
+  ["/runs", "POST", "content-type"],
+  [sampleRun, "GET", RUN_TOKEN_HEADER],
+] as const) {
+  const p = await preflight(path, method, header, browserOrigin);
+  check(
+    `preflight ${method} ${path === "/runs" ? "/runs" : "/runs/{id}"} from ${browserOrigin}`,
+    p.ok && p.allowOrigin === browserOrigin && p.allowHeaders.includes(header),
+    `HTTP ${p.status}, allows ${p.allowHeaders || "no headers"}`,
+  );
+}
+const foreign = await preflight(
+  "/runs",
+  "POST",
+  "content-type",
+  "https://not-frostroute.example",
 );
 check(
-  `CORS preflight allows the ${RUN_TOKEN_HEADER} header`,
-  (preflight.headers.get("access-control-allow-headers") ?? "")
-    .toLowerCase()
-    .includes(RUN_TOKEN_HEADER),
+  "preflight from other origins gets no CORS grant",
+  foreign.allowOrigin === null,
 );
 
 if (failures) fail(`${failures} check(s) failed`);

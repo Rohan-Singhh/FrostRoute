@@ -63,7 +63,7 @@ One run is one DynamoDB partition, so a run is read with a single strongly consi
 
 - **The Lambda is bundled by our own esbuild step**, not SAM's builder. SAM's esbuild builder expects a `package.json` per function, and this repository deliberately has one root `package.json`. `npm run deploy` builds first, then `sam deploy` packages `apps/api/dist/lambda`.
 - **The AWS SDK is bundled** into the Lambda instead of using the runtime's copy, so the deployed code runs the exact version the tests ran.
-- **CORS is enforced by API Gateway**, not the Lambda, so preflight requests never reach application code.
+- **CORS is enforced by API Gateway**, not the Lambda. API Gateway adds the CORS headers, and only for allowed origins. Because the catch-all `ANY /{proxy+}` route also matches `OPTIONS`, preflight requests do reach the Lambda, which answers `204` on API paths without reading storage; browsers cache the result for 10 minutes (`MaxAge: 600`).
 - **The cost budget excludes credits**, so it reports real usage even while free-plan credits cover the bill.
 
 ## Next checkpoints

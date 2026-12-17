@@ -179,4 +179,25 @@ describe("GET /runs/{id}", () => {
     expect(res.statusCode).toBe(405);
     expect(res.headers.allow).toBe("GET");
   });
+
+  it("answers CORS preflight with 204 on API paths without touching storage", async () => {
+    const { call } = setup();
+    const create = await call("OPTIONS", "/runs");
+    expect(create.statusCode).toBe(204);
+    expect(create.body).toBe("");
+    expect(create.headers.allow).toBe("POST, OPTIONS");
+    expect(create.headers["content-type"]).toBeUndefined();
+    const read = await call(
+      "OPTIONS",
+      "/runs/00000000-0000-4000-8000-000000000000",
+    );
+    expect(read.statusCode).toBe(204);
+    expect(read.headers.allow).toBe("GET, OPTIONS");
+  });
+
+  it("still returns 404 for OPTIONS on unknown paths", async () => {
+    const { call } = setup();
+    const res = await call("OPTIONS", "/nope");
+    expect(res.statusCode).toBe(404);
+  });
 });
