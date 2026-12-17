@@ -275,7 +275,54 @@ type TimedShipment = Pick<
   Shipment,
   "id" | "route" | "originId" | "destinationId" | "departMinute"
 > &
-  Partial<Pick<Shipment, "notBefore" | "handoff" | "deliveredMinute">>;
+  Partial<
+    Pick<
+      Shipment,
+      "notBefore" | "handoff" | "deliveredMinute" | "vehicleId" | "collect"
+    >
+  >;
+
+/** A vehicle's breakdown at a node, if it has one there. */
+export function breakdownAt(
+  disruptions: readonly Disruption[],
+  vehicleId: string | undefined,
+  nodeId: string,
+): Disruption | null {
+  if (vehicleId === undefined) return null;
+  return (
+    disruptions.find(
+      (d) =>
+        d.kind === "breakdown" &&
+        d.vehicleId === vehicleId &&
+        d.nodeId === nodeId,
+    ) ?? null
+  );
+}
+
+/**
+ * When and how long a breakdown actually holds its truck, read from the
+ * truck's own trip: it breaks down once it is at the node at or after the
+ * minute it was due to, and the repair takes the same time from then. Null
+ * when the truck never stands there (it has gone another way, or left first).
+ */
+export function breakdownWindow(
+  s: NetworkSnapshot,
+  d: Disruption,
+): { startMinute: number; endMinute: number } | null {
+  if (d.kind !== "breakdown") return null;
+  for (const y of s.shipments) {
+    if (y.vehicleId !== d.vehicleId || y.handoff) continue;
+    let t: Timeline;
+    try {
+      t = routeTimeline(s, y);
+    } catch {
+      continue;
+    }
+    const h = t.holds.find((x) => x.disruptionId === d.id);
+    if (h) return { startMinute: h.startMinute, endMinute: h.endMinute };
+  }
+  return null;
+}
 
 /** Handovers and carried loads may refer to each other; this bounds the chain. */
 const MAX_HANDOVER_DEPTH = 4;
@@ -350,6 +397,33 @@ function carriedTimeline(
   };
 }
 
+/**
+ * When a broken-down vehicle really reached the node: on a trip of its own
+ * that drives into it (not a plan's restart there). Null when none does.
+ */
+function realArrival(
+  s: NetworkSnapshot,
+  disruptions: readonly Disruption[],
+  d: Disruption,
+  depth: number,
+): number | null {
+  if (depth > MAX_HANDOVER_DEPTH) return null;
+  for (const y of s.shipments) {
+    if (y.vehicleId !== d.vehicleId || y.originId === d.nodeId || y.handoff) {
+      continue;
+    }
+    let t: Timeline;
+    try {
+      t = timelineOf(s, y, disruptions, depth + 1);
+    } catch {
+      continue;
+    }
+    const leg = t.legs.find((l) => l.toNode === d.nodeId);
+    if (leg) return leg.endMinute;
+  }
+  return null;
+}
+
 function timelineOf(
   s: NetworkSnapshot,
   shipment: TimedShipment,
@@ -374,6 +448,7 @@ function timelineOf(
   };
   // The truck reached the node at t: a handover keeps it there until the
   // load has also arrived and been moved across.
+  const collect = shipment.collect;
   const release = (index: number, t: number) =>
     Math.max(
       -Infinity,
@@ -388,6 +463,10 @@ function timelineOf(
               )
             : n.minute,
         ),
+      // A relief trip leaves the site once the load is aboard.
+      ...(collect && collect.edgeIndex === index
+        ? [Math.max(t, loadArrives(collect.shipmentId)) + collect.minutes]
+        : []),
     );
   const legs: Leg[] = [];
   const holds: Hold[] = [];
@@ -401,7 +480,12 @@ function timelineOf(
     id: string | null,
   ) => {
     const last = holds[holds.length - 1];
-    if (last && last.nodeId === nodeId && last.endMinute === t) {
+    if (
+      last &&
+      last.nodeId === nodeId &&
+      last.endMinute === t &&
+      last.disruptionId === id
+    ) {
       last.endMinute = until; // one continuous wait at the same node
     } else {
       holds.push({
@@ -421,15 +505,38 @@ function timelineOf(
 
   oriented.forEach((o, i) => {
     // A plan's start: the truck leaves this node no earlier than the plan says.
+    const reached = t;
     const released = release(i, t);
     if (released > t) hold(o, released, null);
+    // A broken-down truck stays where it stopped until it is repaired: it
+    // breaks down once it is here at or after the minute it was due to, and
+    // the repair takes the same time from then. A plan that restarts the trip
+    // here counts from when the truck really got here.
+    const broken = breakdownAt(disruptions, shipment.vehicleId, o.fromNode);
+    const repair = () => {
+      if (!broken || t < broken.startMinute - 1) return;
+      const arrived =
+        i === 0 && o.fromNode === shipment.originId
+          ? (realArrival(s, disruptions, broken, depth) ?? reached)
+          : reached;
+      const start = Math.max(arrived, broken.startMinute);
+      const end = start + (broken.endMinute - broken.startMinute);
+      if (end > t) hold(o, end, broken.id);
+    };
+    const closures = () => {
+      for (let c = closureAt(o.windows, t); c; c = closureAt(o.windows, t)) {
+        hold(o, c.endMinute, c.id);
+      }
+    };
+    repair();
     if (holdingPermitted(s, o.fromNode)) {
       const ahead = waitAhead(s, oriented, i, t);
       if (ahead && ahead.wait > 0) hold(o, t + ahead.wait, ahead.id);
     }
-    for (let c = closureAt(o.windows, t); c; c = closureAt(o.windows, t)) {
-      hold(o, c.endMinute, c.id);
-    }
+    closures();
+    // Held here for another reason past the minute it breaks down.
+    repair();
+    closures();
     const driven = drive(o.edge, o.windows, t);
     for (const id of driven.touched) touched.add(id);
     legs.push({
@@ -465,6 +572,25 @@ function timelineOf(
     arriveMinute: Math.ceil(t - 1e-6),
     disruptionIds: [...touched].sort(),
   };
+}
+
+/**
+ * Minutes of holds a plan pays for: waiting for a closure or a handover.
+ * A broken-down truck's repair wait happens whatever the plan, so it is left
+ * out (and returned separately).
+ */
+export function holdMinutes(
+  s: NetworkSnapshot,
+  holds: readonly Hold[],
+): { charged: number; repair: number } {
+  let charged = 0;
+  let repair = 0;
+  for (const h of holds) {
+    const d = s.disruptions.find((x) => x.id === h.disruptionId);
+    if (d?.kind === "breakdown") repair += h.endMinute - h.startMinute;
+    else charged += h.endMinute - h.startMinute;
+  }
+  return { charged, repair };
 }
 
 const EARTH_RADIUS_M = 6_371_008.8;

@@ -38,6 +38,7 @@ export function legFrom(
     s,
     {
       id: x.id,
+      vehicleId: x.vehicleId,
       route: [...route],
       originId: nodeId,
       destinationId: x.destinationId,

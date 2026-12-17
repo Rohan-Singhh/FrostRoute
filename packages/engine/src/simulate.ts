@@ -71,11 +71,14 @@ function event(
   return { kind, minute, shipmentId: x.id, vehicleId: x.vehicleId, locationId };
 }
 
-/** Reserved units leave the origin and go on the vehicle. */
+/**
+ * Reserved units leave the origin and go on the vehicle. A relief trip
+ * leaves empty: its units are collected on the way.
+ */
 function depart(s: NetworkSnapshot, x: Shipment) {
-  const row = s.stock.find(
-    (r) => r.warehouseId === x.originId && r.skuId === x.skuId,
-  );
+  const row = x.collect
+    ? undefined
+    : s.stock.find((r) => r.warehouseId === x.originId && r.skuId === x.skuId);
   if (row) {
     if (row.reserved < x.quantity) {
       throw new Error(

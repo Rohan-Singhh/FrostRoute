@@ -6,6 +6,7 @@ import type {
 import type { OrderImpact } from "../../../../packages/engine/src/index";
 import { duration, money } from "../costs";
 import { clockAt } from "../format";
+import { eventLine } from "../events";
 import { truckDetails } from "../places";
 import { approvedLate, orderLines, ordersAtRisk } from "../story";
 import { ActionBar, Badge, DeadlineLine, TechDetails, bigButton } from "../ui";
@@ -58,7 +59,7 @@ function Kpi(props: {
       >
         {props.value}
       </p>
-      <p className="text-xs text-slate-500">{props.sub}</p>
+      <p className="text-sm text-slate-500">{props.sub}</p>
     </div>
   );
 }
@@ -173,12 +174,10 @@ export function Live(props: {
   const delayed = head && head.tone === "warn";
   const allDone = lines.length > 0 && lines.every((l) => l.impact.delivered);
   const fixed = run.receipts.length > 0;
-  const fog = live.disruptions.find(
-    (d) => d.id === head?.impact.disruptionIds[0],
-  );
-  const fogName = fog
-    ? (live.fogZones.find((z) => z.id === fog.zoneId)?.name ?? fog.zoneId)
-    : null;
+  // What made the delivery late: every event on its trip, in plain words.
+  const causes = live.disruptions
+    .filter((d) => head?.impact.disruptionIds.includes(d.id))
+    .map((d) => eventLine(live, d, hhmm));
 
   let banner: ReactNode;
   if (atRisk && head) {
@@ -189,9 +188,7 @@ export function Live(props: {
         data-testid="at-risk"
       >
         <p className="text-sm font-bold tracking-wide text-rose-800 uppercase">
-          {fogName && fog
-            ? `${fogName}: ${fog.effect.type === "closure" ? "closed" : "thick fog"} until ${hhmm(fog.endMinute)}`
-            : "Delivery at risk"}
+          {causes.length ? causes.join(" · ") : "Delivery at risk"}
         </p>
         <h1 className="font-display mt-2 text-3xl leading-tight font-bold sm:text-4xl">
           {customer(head.orderId)}&apos;s delivery will be{" "}
@@ -346,7 +343,7 @@ export function Live(props: {
                   );
                 })}
               </ul>
-              <p className="mt-3 text-xs text-slate-500">
+              <p className="mt-3 text-sm text-slate-500">
                 Hover or tap a truck on the map to see its load.
               </p>
             </section>

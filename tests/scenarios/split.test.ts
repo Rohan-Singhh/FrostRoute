@@ -257,7 +257,7 @@ describe("on the demo corridor", () => {
     expect(c.options.some((o) => o.strategy === "split")).toBe(false);
     expect(c.notOffered).toContainEqual({
       strategy: "split",
-      reason: "Kanpur DC can send the whole load, so the order is not split.",
+      reason: "Delhi DC can send the whole load, so the order is not split.",
     });
   });
 
@@ -267,6 +267,8 @@ describe("on the demo corridor", () => {
     const kanpur = s.stock.find((r) => r.warehouseId === "WH-D")!;
     kanpur.available = 40;
     kanpur.reserved = 110;
+    // Without Delhi DC's spare truck, only Kanpur could send anything.
+    s.vehicles = s.vehicles.filter((v) => v.id !== "TRK-4");
     const c = orderRecovery(advanceTo(s, 40).snapshot, "ORD-1", 40, corridor)!;
     expect(c.options.some((o) => o.strategy === "split")).toBe(false);
     expect(c.notOffered).toContainEqual({

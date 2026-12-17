@@ -483,7 +483,7 @@ export default function RunMap({
               <p className="text-base font-bold">{truckCard.name}</p>
               <span className="flex items-center gap-1">
                 <span
-                  className={`rounded-full px-2 py-0.5 text-xs font-semibold ${
+                  className={`rounded-full px-2 py-0.5 text-sm font-semibold ${
                     truckCard.tone === "warn"
                       ? "bg-amber-100 text-amber-800"
                       : truckCard.tone === "info"
@@ -538,7 +538,7 @@ export default function RunMap({
               ] as const,
             ].map(([label, used, cap, fmt]) => (
               <div key={label} className="mt-2">
-                <p className="text-xs text-slate-500">
+                <p className="text-sm text-slate-500">
                   {label} {fmt(used)} of {fmt(cap)}
                 </p>
                 <div className="mt-1 h-1.5 rounded-full bg-slate-100">
@@ -561,7 +561,7 @@ export default function RunMap({
             <div className="flex items-start justify-between gap-2">
               <div>
                 <p className="font-semibold">{details.name}</p>
-                <p className="text-xs text-slate-500">{details.kind}</p>
+                <p className="text-sm text-slate-500">{details.kind}</p>
               </div>
               <button
                 className="cursor-pointer rounded px-1.5 text-slate-500 hover:bg-slate-100"
@@ -581,7 +581,7 @@ export default function RunMap({
       </div>
       {status !== "ready" && (
         <p
-          className="border-b border-slate-100 bg-amber-50 px-4 py-1.5 text-xs text-amber-800"
+          className="border-b border-slate-100 bg-amber-50 px-4 py-1.5 text-sm text-amber-800"
           role="status"
           data-testid="map-status"
         >
@@ -592,7 +592,7 @@ export default function RunMap({
             "This browser cannot draw the map (WebGL is off). The tables below show the same state."}
         </p>
       )}
-      <div className="flex flex-wrap gap-x-4 gap-y-1 px-4 py-2 text-xs text-slate-600">
+      <div className="flex flex-wrap gap-x-4 gap-y-1 px-4 py-2 text-sm text-slate-600">
         <span>
           <span className="mr-1 inline-block h-1 w-5 bg-blue-600 align-middle" />
           Truck route
@@ -605,11 +605,11 @@ export default function RunMap({
         )}
         <span>
           <span className="mr-1 inline-block h-2 w-5 bg-red-600/50 align-middle" />
-          Road closed by fog
+          Road closed (fog or pile-up)
         </span>
         <span>
           <span className="mr-1 inline-block h-2 w-5 bg-amber-600/50 align-middle" />
-          Thick fog
+          Slowed (fog or speed limit)
         </span>
         <span className="ml-auto text-slate-500">
           Hover or tap a truck or a place for details

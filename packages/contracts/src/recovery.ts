@@ -250,6 +250,10 @@ export const StrategySchema = z.enum([
   "substitute",
   "pickup",
   "split",
+  /** A free truck drives to a broken-down one, takes its load and delivers it. */
+  "rescue",
+  /** Another warehouse supplies the order; a free truck brings the stuck load back. */
+  "recover",
 ]);
 export type Strategy = z.infer<typeof StrategySchema>;
 
@@ -348,7 +352,8 @@ export type StockMove = z.infer<typeof StockMoveSchema>;
 /** A shipment a plan would create. */
 export const NewShipmentSchema = z
   .object({
-    orderId: id,
+    /** Absent for a relief trip that brings a stuck load back to a warehouse. */
+    orderId: id.optional(),
     skuId: id,
     quantity: z.number().int().positive(),
     originId: id,
@@ -361,6 +366,17 @@ export const NewShipmentSchema = z
       .object({ fromShipmentId: id, carrierShipmentId: id })
       .strict()
       .optional(),
+    /** A relief trip that collects a broken-down truck's load on the way. */
+    collect: z
+      .object({
+        shipmentId: id,
+        edgeIndex: z.number().int().nonnegative(),
+        minutes: z.number().int().nonnegative(),
+      })
+      .strict()
+      .optional(),
+    /** At a warehouse destination, the stock state the units land in. */
+    receiveAs: z.enum(["available", "stored"]).optional(),
   })
   .strict();
 export type NewShipment = z.infer<typeof NewShipmentSchema>;
@@ -502,6 +518,52 @@ export type Pickup = z.infer<typeof PickupSchema>;
  * approved: another order with a soft deadline would arrive late. Its
  * penalty is already in the plan's costs.
  */
+/**
+ * A relief run to a broken-down truck: a free truck drives from its
+ * warehouse to where the truck stopped, the load is moved across by hand
+ * (and the e-way bill's vehicle number updated), and the relief truck either
+ * delivers it to the customer (rescue) or brings it back to its warehouse
+ * while another warehouse supplies the customer (recover).
+ */
+export const RescueSchema = z
+  .object({
+    siteId: id,
+    broken: z
+      .object({
+        vehicleId: id,
+        shipmentId: id,
+        cause: z.enum(["tyre-burst", "battery", "engine"]),
+        units: z.number().int().positive(),
+        /** The truck stops at the site, and is repaired. */
+        stopMinute: z.number().int().nonnegative(),
+        repairedMinute: z.number().int().nonnegative(),
+      })
+      .strict(),
+    relief: z
+      .object({
+        vehicleId: id,
+        fromWarehouseId: id,
+        departMinute: z.number().int().nonnegative(),
+        arriveSiteMinute: z.number().int().nonnegative(),
+        /** Where it takes the load: the customer, or back to a warehouse. */
+        toId: id,
+        arriveMinute: z.number().int().nonnegative(),
+        route: z.array(id).min(1).max(32),
+      })
+      .strict(),
+    transfer: z
+      .object({
+        startMinute: z.number().int().nonnegative(),
+        minutes: z.number().int().nonnegative(),
+        endMinute: z.number().int().nonnegative(),
+      })
+      .strict(),
+    /** For recover: the warehouse that supplies the order instead. */
+    supply: SupplyStepSchema.optional(),
+  })
+  .strict();
+export type Rescue = z.infer<typeof RescueSchema>;
+
 export const ApprovalSchema = z
   .object({
     code: z.literal("soft-deadline"),
@@ -548,6 +610,8 @@ export const RecoveryOptionSchema = z
     split: SplitSchema.optional(),
     /** For a passing-truck pickup: the handover, the trip and the load on each leg. */
     pickup: PickupSchema.optional(),
+    /** For a rescue or a recovery: the relief run to a broken-down truck. */
+    rescue: RescueSchema.optional(),
     /** What must be accepted explicitly before approval; empty for most plans. */
     approvals: z.array(ApprovalSchema),
   })
@@ -601,6 +665,71 @@ export const OpsFigureSchema = z
     message: "a sourced figure names its sources",
   });
 export type OpsFigure = z.infer<typeof OpsFigureSchema>;
+
+/** One breakdown cause: how long the truck stands before it can move again. */
+export const BreakdownCauseOpsSchema = z
+  .object({
+    label: z.string().min(1),
+    repairMinutes: z.number().int().positive(),
+    basis: RateBasisSchema.exclude(["unknown", "contract"]),
+    note: z.string().min(1),
+    sources: z.array(RateSourceSchema),
+  })
+  .strict();
+
+/**
+ * Truck breakdowns: how long each cause keeps a truck standing, and how a
+ * load is moved to a relief truck at the roadside (by hand, then the e-way
+ * bill's vehicle number is updated).
+ */
+export const BreakdownOpsSchema = z
+  .object({
+    id: z.string().regex(/^[a-z][a-z0-9-]{0,40}$/),
+    title: z.string().min(1),
+    note: z.string().min(1),
+    causes: z
+      .object({
+        "tyre-burst": BreakdownCauseOpsSchema,
+        battery: BreakdownCauseOpsSchema,
+        engine: BreakdownCauseOpsSchema,
+      })
+      .strict(),
+    transshipSecondsPerUnit: OpsFigureSchema,
+    paperworkMinutes: OpsFigureSchema,
+  })
+  .strict();
+export type BreakdownOps = z.infer<typeof BreakdownOpsSchema>;
+
+/** Seasonal speed limits and what is known about pile-ups, with sources. */
+export const WinterRulesSchema = z
+  .object({
+    id: z.string().regex(/^[a-z][a-z0-9-]{0,40}$/),
+    title: z.string().min(1),
+    note: z.string().min(1),
+    rules: z.array(
+      z
+        .object({
+          id: z.string().regex(/^[a-z][a-z0-9-]{0,40}$/),
+          title: z.string().min(1),
+          authority: z.string().min(1),
+          limitKmh: z.number().int().positive(),
+          edgeIds: z.array(z.string().min(1)).min(1),
+          basis: RateBasisSchema.exclude(["unknown", "contract"]),
+          note: z.string().min(1),
+          sources: z.array(RateSourceSchema).min(1),
+        })
+        .strict(),
+    ),
+    accident: z
+      .object({
+        defaultHours: z.number().int().positive(),
+        note: z.string().min(1),
+        sources: z.array(RateSourceSchema).min(1),
+      })
+      .strict(),
+  })
+  .strict();
+export type WinterRules = z.infer<typeof WinterRulesSchema>;
 
 /**
  * How warehouses handle a substitution: how long loads take to unload and
@@ -747,6 +876,12 @@ export const PlanStopSchema = z
       "collect",
       "load",
       "deliver",
+      /** A broken-down truck waits with its load for a relief truck. */
+      "stranded",
+      /** A relief truck leaves its warehouse empty. */
+      "set-off",
+      /** A relief truck unloads a recovered load back at a warehouse. */
+      "return",
     ]),
     units: z.number().int().nonnegative(),
     /** For store and hand-over: where the load was going before. */

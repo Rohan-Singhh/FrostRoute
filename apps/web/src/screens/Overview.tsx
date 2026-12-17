@@ -178,13 +178,13 @@ export function Overview(props: {
             <CorridorSketch />
           </div>
           <div className="absolute bottom-6 -left-2 rounded-2xl border border-rose-200 bg-white px-4 py-3 shadow-xl sm:-left-4">
-            <p className="text-xs font-bold text-rose-800">HOSPITAL DELIVERY</p>
+            <p className="text-sm font-bold text-rose-800">HOSPITAL DELIVERY</p>
             <p className="font-display text-2xl font-bold text-rose-700">
               1 h 3 min late
             </p>
           </div>
           <div className="absolute top-5 -right-2 rounded-2xl border border-emerald-200 bg-white px-4 py-3 shadow-xl sm:-right-4">
-            <p className="text-xs font-bold text-emerald-700">ON-TIME FIX</p>
+            <p className="text-sm font-bold text-emerald-700">ON-TIME FIX</p>
             <p className="text-sm font-semibold">Send from Kanpur instead</p>
           </div>
         </div>

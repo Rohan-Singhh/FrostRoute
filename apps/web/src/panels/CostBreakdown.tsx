@@ -78,7 +78,7 @@ export function CostBreakdown(props: {
                     ` = ${money(Math.abs(l.amountPaise))}`}
                 </p>
               )}
-              <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-500">
+              <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-slate-500">
                 {late ? (
                   <>
                     <span
@@ -167,7 +167,7 @@ export function CostBreakdown(props: {
         </li>
       </ul>
       {props.partial && (
-        <p className="mt-2 text-xs text-slate-500">
+        <p className="mt-2 text-sm text-slate-500">
           Lines marked &quot;not priced&quot; have no published rate yet: they
           are shown as unknown rather than guessed, so the real total is higher.
         </p>

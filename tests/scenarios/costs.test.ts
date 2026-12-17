@@ -91,7 +91,7 @@ describe("the corridor's rate card", () => {
     }
   });
 
-  it("leaves costs it has no figure for unknown, never zero", () => {
+  it("prices warehouse and vehicle costs as labelled assumptions, each derived from published rates", () => {
     for (const r of [
       card.handling,
       card.storage,
@@ -99,9 +99,21 @@ describe("the corridor's rate card", () => {
       card.vehicle,
       card.replenishment,
     ]) {
-      expect(r.basis).toBe("unknown");
-      expect(r.paise).toBeNull();
+      expect(r.basis).toBe("assumption");
+      expect(r.paise).toBeGreaterThan(0);
+      expect(r.sources.length).toBeGreaterThan(0);
+      expect(r.note).toMatch(/Rs /);
     }
+    // Rs 8 handling, Rs 1 a day storage, Rs 12 dispatch, Rs 12,000 a trip, Rs 60 restock.
+    expect(
+      [
+        card.handling,
+        card.storage,
+        card.dispatch,
+        card.vehicle,
+        card.replenishment,
+      ].map((r) => r.paise),
+    ).toEqual([800, 100, 1200, 1_200_000, 6000]);
   });
 
   it("charges diesel per km and the driver per hour, so fuel is counted once", () => {

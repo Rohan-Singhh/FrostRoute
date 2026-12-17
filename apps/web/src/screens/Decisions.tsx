@@ -184,16 +184,22 @@ export function Decisions(props: {
   const chosen = !r
     ? ""
     : r.strategy === "wait"
-      ? "Wait for the road to open"
+      ? /repaired/.test(r.title)
+        ? "Wait for the repair"
+        : "Wait for the road to open"
       : r.strategy === "detour"
         ? "Take another road"
         : r.strategy === "pickup"
           ? "Hand over to a passing truck"
           : r.strategy === "split"
             ? "Split between two warehouses"
-            : setAside.length === 1
-              ? `Send from ${place(setAside[0]!.warehouseId)} instead`
-              : "Send from another warehouse";
+            : r.strategy === "rescue"
+              ? "Send a relief truck to collect the load and deliver it"
+              : r.strategy === "recover"
+                ? `Send from ${setAside[0] ? place(setAside[0].warehouseId) : "another warehouse"}; a relief truck brings the stuck load back`
+                : setAside.length === 1
+                  ? `Send from ${place(setAside[0]!.warehouseId)} instead`
+                  : "Send from another warehouse";
 
   // The trips that carry out the plan: those delivering its orders first,
   // then any load moved to storage.
@@ -362,11 +368,8 @@ export function Decisions(props: {
                       <TripReadout trip={now} hhmm={hhmm} />
                     </div>
                   )}
-                  <p className="mt-1 text-xs text-slate-500">
-                    {j.delivers
-                      ? "Delivers the order"
-                      : "Takes the load to storage"}{" "}
-                    · arrives {hhmm(j.arriveMinute)}
+                  <p className="mt-1 text-sm text-slate-500">
+                    {j.role} · arrives {hhmm(j.arriveMinute)}
                   </p>
                 </section>
               );

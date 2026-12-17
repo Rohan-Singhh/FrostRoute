@@ -1,5 +1,6 @@
 import type { NetworkSnapshot } from "../../../packages/contracts/src/index";
 import {
+  breakdownWindow,
   routeTimeline,
   vehiclePositions,
   type OrderImpact,
@@ -32,7 +33,10 @@ export function placeDetails(
 ): PlaceDetails | null {
   const loc = s.locations.find((l) => l.id === locationId);
   if (!loc) return null;
-  const name = (id: string) => s.locations.find((l) => l.id === id)?.name ?? id;
+  const name = (id: string) =>
+    s.locations.find((l) => l.id === id)?.name ??
+    s.roads.junctions.find((j) => j.id === id)?.name.split(",")[0] ??
+    id;
   const truck = (id: string) => s.vehicles.find((v) => v.id === id)?.name ?? id;
   const item = (skuId: string) =>
     (s.skus.find((k) => k.id === skuId)?.name ?? skuId)
@@ -107,7 +111,10 @@ export function truckRole(
   vehicleId: string,
   at: (minute: number) => string,
 ): string {
-  const name = (id: string) => s.locations.find((l) => l.id === id)?.name ?? id;
+  const name = (id: string) =>
+    s.locations.find((l) => l.id === id)?.name ??
+    s.roads.junctions.find((j) => j.id === id)?.name.split(",")[0] ??
+    id;
   const v = s.vehicles.find((x) => x.id === vehicleId);
   if (!v) return vehicleId;
   const moving = s.shipments.find(
@@ -159,7 +166,7 @@ export function truckDetails(
   if (!v) return null;
   const name = (id: string) =>
     s.locations.find((l) => l.id === id)?.name ??
-    s.roads.junctions.find((j) => j.id === id)?.name ??
+    s.roads.junctions.find((j) => j.id === id)?.name.split(",")[0] ??
     id;
   const item = (skuId: string) =>
     (s.skus.find((k) => k.id === skuId)?.name ?? skuId)
@@ -189,7 +196,45 @@ export function truckDetails(
   let state: string;
   let tone: TruckDetails["tone"];
   let note: string | null = null;
-  if (p?.hold) {
+  // When a breakdown really holds the truck: it may get there late.
+  const breakdowns = s.disruptions
+    .filter((d) => d.kind === "breakdown" && d.vehicleId === v.id)
+    .map((d) => ({ d, w: breakdownWindow(s, d) }));
+  const broken = breakdowns.find(
+    ({ w }) => w && w.startMinute <= minute && minute < w.endMinute,
+  );
+  // A truck left by the road once its load was taken, after its repair.
+  const leftAt = s.disruptions.find(
+    (d) =>
+      d.kind === "breakdown" &&
+      d.vehicleId === v.id &&
+      d.nodeId === v.locationId &&
+      !aboard.length,
+  );
+  if (broken) {
+    const cause = broken.d.cause
+      ? BREAKDOWN_WORDS[broken.d.cause]
+          .replace(/^a /, "A ")
+          .replace(/^engine/, "Engine")
+      : "Breakdown";
+    state = `broken down at ${name(broken.d.nodeId ?? v.locationId)}`;
+    tone = "warn";
+    note = `${cause}. Expected to be fixed by ${at(Math.ceil(broken.w!.endMinute - 1e-6))}.`;
+  } else if (leftAt && !p?.shipmentId) {
+    const w = breakdownWindow(s, leftAt);
+    const fixed = !w || minute >= w.endMinute;
+    state = fixed
+      ? `repaired at ${name(v.locationId)}`
+      : `broken down at ${name(v.locationId)}`;
+    tone = fixed ? "muted" : "warn";
+    note = fixed
+      ? "Its load went on in a relief truck. Its run back to base is not part of the plan."
+      : `Its load was moved to a relief truck. Expected to be fixed by ${at(Math.ceil((w?.endMinute ?? leftAt.endMinute) - 1e-6))}.`;
+  } else if (p?.hold && !p.hold.disruptionId) {
+    state = `waiting at ${name(p.hold.nodeId)}`;
+    tone = "info";
+    note = `Loading or handing over cartons until ${at(Math.ceil(p.hold.endMinute))}`;
+  } else if (p?.hold) {
     state = `stuck at ${name(p.hold.nodeId)}`;
     tone = "warn";
     note = `Waiting for the road to open at ${at(Math.ceil(p.hold.endMinute))}`;
@@ -224,6 +269,29 @@ export function truckDetails(
   };
 }
 
+const BREAKDOWN_WORDS = {
+  "tyre-burst": "a burst tyre",
+  battery: "a dead battery",
+  engine: "engine failure",
+} as const;
+
+/** Why a truck holds at a node, in plain words. */
+function holdWhy(
+  s: NetworkSnapshot,
+  disruptionId: string | null,
+  collect: { shipmentId: string } | undefined,
+): string {
+  const d = s.disruptions.find((r) => r.id === disruptionId);
+  if (!d) {
+    return collect ? "waiting for the load" : "waiting for its plan to start";
+  }
+  if (d.kind === "breakdown") {
+    return `${d.cause ? BREAKDOWN_WORDS[d.cause] : "a breakdown"}. It stands here until a mechanic fixes it`;
+  }
+  if (d.kind === "accident") return "a pile-up has closed the road ahead";
+  return "the road ahead is closed by fog";
+}
+
 /** One moment of a truck's trip, in plain words. */
 export interface JourneyStep {
   minute: number;
@@ -238,6 +306,8 @@ export interface Journey {
   route: string;
   /** Does this trip deliver an order (rather than move a load to storage)? */
   delivers: boolean;
+  /** What the trip does with its load, in a few words. */
+  role: string;
   orderId: string | null;
   departMinute: number;
   arriveMinute: number;
@@ -264,23 +334,59 @@ export function journey(
   }
   const name = (id: string) =>
     s.locations.find((l) => l.id === id)?.name ??
-    s.roads.junctions.find((j) => j.id === id)?.name ??
+    s.roads.junctions.find((j) => j.id === id)?.name.split(",")[0] ??
     id;
   const isPlace = (id: string) => s.locations.some((l) => l.id === id);
   const truck = s.vehicles.find((v) => v.id === x.vehicleId)?.name ?? "Truck";
   const origin = t.legs[0]?.fromNode ?? x.originId;
   const steps: JourneyStep[] = [
-    { minute: t.departMinute, text: `Leaves ${name(origin)}` },
+    {
+      minute: t.departMinute,
+      text: x.collect
+        ? `Leaves ${name(origin)} empty, to collect a load`
+        : `Leaves ${name(origin)}`,
+    },
   ];
+  const truckOf = (shipmentId: string) => {
+    const y = s.shipments.find((sh) => sh.id === shipmentId);
+    return s.vehicles.find((v) => v.id === y?.vehicleId)?.name ?? "the truck";
+  };
   for (const h of t.holds) {
-    steps.push({
-      minute: h.startMinute,
-      text: `Stops at ${name(h.nodeId)}: the road ahead is closed by fog`,
-    });
-    steps.push({
-      minute: h.endMinute,
-      text: `The road opens. Drives on from ${name(h.nodeId)}`,
-    });
+    const d = s.disruptions.find((r) => r.id === h.disruptionId);
+    const why = holdWhy(s, h.disruptionId, x.collect);
+    if (d?.kind === "breakdown") {
+      steps.push({
+        minute: h.startMinute,
+        text: `Breaks down at ${name(h.nodeId)}: ${why}`,
+      });
+      steps.push({
+        minute: h.endMinute,
+        text: `Repaired. Drives on from ${name(h.nodeId)}`,
+      });
+    } else if (!h.disruptionId && x.collect) {
+      const moving = Math.max(h.startMinute, h.endMinute - x.collect.minutes);
+      steps.push({
+        minute: h.startMinute,
+        text: `Reaches ${truckOf(x.collect.shipmentId)} at ${name(h.nodeId)}`,
+      });
+      steps.push({
+        minute: moving,
+        text: `The ${x.quantity} cartons are moved across by hand, and the e-way bill is updated to this truck`,
+      });
+      steps.push({
+        minute: h.endMinute,
+        text: `Loaded. Drives on from ${name(h.nodeId)}`,
+      });
+    } else {
+      steps.push({
+        minute: h.startMinute,
+        text: `Stops at ${name(h.nodeId)}: ${why}`,
+      });
+      steps.push({
+        minute: h.endMinute,
+        text: `The road opens. Drives on from ${name(h.nodeId)}`,
+      });
+    }
   }
   // Fog that slows the trip: the first stretch driven while it is on.
   for (const d of s.disruptions) {
@@ -312,10 +418,13 @@ export function journey(
   const item = sku.split(/[,(]/)[0]!.trim().toLowerCase() || "cartons";
   steps.push({
     minute: t.arriveMinute,
-    text:
-      x.receiveAs === "stored"
+    text: !isPlace(x.destinationId)
+      ? `Stops at ${name(x.destinationId)} with its ${x.quantity} ${item}, waiting for the relief truck`
+      : x.receiveAs === "stored"
         ? `Drops its ${x.quantity} ${item} at ${name(x.destinationId)}, where they are stored`
-        : `Delivers ${x.quantity} ${item} to ${name(x.destinationId)}`,
+        : x.collect && x.orderId === undefined
+          ? `Brings the ${x.quantity} ${item} back to ${name(x.destinationId)}, where they go back on the shelf`
+          : `Delivers ${x.quantity} ${item} to ${name(x.destinationId)}`,
   });
   steps.sort((a, b) => a.minute - b.minute);
   return {
@@ -324,6 +433,13 @@ export function journey(
     truck,
     route: `${name(origin)} → ${name(x.destinationId)}`,
     delivers: Boolean(x.orderId) && x.receiveAs !== "stored",
+    role: !isPlace(x.destinationId)
+      ? "Waits at the breakdown with the load"
+      : x.orderId
+        ? "Delivers the order"
+        : x.collect
+          ? "Brings the stuck load back"
+          : "Takes the load to storage",
     orderId: x.orderId ?? null,
     departMinute: t.departMinute,
     arriveMinute: t.arriveMinute,
@@ -403,10 +519,18 @@ export function tripNow(
     (h) => h.startMinute <= minute && minute < h.endMinute,
   );
   if (hold) {
+    const d = s.disruptions.find((r) => r.id === hold.disruptionId);
     return {
       ...base,
       status: "held",
-      label: `Stopped at ${name(hold.nodeId)}: road closed ahead`,
+      label:
+        d?.kind === "breakdown"
+          ? `Broken down at ${name(hold.nodeId)}: ${d.cause ? BREAKDOWN_WORDS[d.cause] : "breakdown"}`
+          : !hold.disruptionId && x.collect
+            ? `Loading the cartons at ${name(hold.nodeId)}`
+            : !hold.disruptionId
+              ? `Waiting at ${name(hold.nodeId)}`
+              : `Stopped at ${name(hold.nodeId)}: road closed ahead`,
       speedKmh: 0,
       kmDone: metres / 1000,
     };

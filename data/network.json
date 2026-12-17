@@ -111,6 +111,15 @@
         "storageClasses": ["ambient"],
         "locationId": "WH-B",
         "status": "idle"
+      },
+      {
+        "id": "TRK-4",
+        "name": "Truck 4",
+        "capacityGrams": 9000000,
+        "capacityLitres": 30000,
+        "storageClasses": ["ambient"],
+        "locationId": "WH-A",
+        "status": "idle"
       }
     ],
     "stock": [

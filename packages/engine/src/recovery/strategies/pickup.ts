@@ -190,6 +190,7 @@ export function pickupDraft(
   const cargoTrip = toHub.length
     ? routeTimeline(s, {
         id: x.id,
+        vehicleId: x.vehicleId,
         route: toHub,
         originId: start.nodeId,
         destinationId: hub,
@@ -230,6 +231,7 @@ export function pickupDraft(
   const reachHub = seg1.length
     ? routeTimeline(s, {
         id: c.id,
+        vehicleId: c.vehicleId,
         route: seg1,
         originId: cStart.nodeId,
         destinationId: hub,
@@ -240,6 +242,7 @@ export function pickupDraft(
   const transferEnd = transferStart + transfer;
   const trip = routeTimeline(s, {
     id: c.id,
+    vehicleId: c.vehicleId,
     route,
     originId: cStart.nodeId,
     destinationId: c.destinationId,

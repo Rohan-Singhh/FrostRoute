@@ -8,6 +8,11 @@
   --color-ink: #0f172a;
 }
 
+/* A slightly larger base size: every rem-based size grows with it, for easier reading on phones and projectors. */
+html {
+  font-size: 106.25%;
+}
+
 body {
   font-family: var(--font-sans);
   background: var(--color-page);

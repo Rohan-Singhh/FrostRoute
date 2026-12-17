@@ -51,7 +51,7 @@ const BADGE: Record<Tone, string> = {
 export function Badge(props: { tone: Tone; children: ReactNode }) {
   return (
     <span
-      className={`rounded-full px-2.5 py-0.5 text-xs font-semibold whitespace-nowrap ${BADGE[props.tone]}`}
+      className={`rounded-full px-2.5 py-0.5 text-sm font-semibold whitespace-nowrap ${BADGE[props.tone]}`}
     >
       {props.children}
     </span>
@@ -168,7 +168,7 @@ export function TopBar(props: { step: number; clock?: ReactNode }) {
             </li>
           ))}
         </ol>
-        <p className="text-xs font-semibold text-slate-600 sm:hidden">
+        <p className="text-sm font-semibold text-slate-600 sm:hidden">
           Step {props.step} of {STEPS.length} · {STEPS[props.step - 1]}
         </p>
         <div className="flex items-center gap-3">{props.clock}</div>
@@ -240,7 +240,7 @@ export function DeadlineLine(props: {
         style={{ left: x(i.originalEta) }}
       />
       <p
-        className="absolute top-11 -translate-x-1/2 text-xs whitespace-nowrap text-blue-700"
+        className="absolute top-11 -translate-x-1/2 text-sm whitespace-nowrap text-blue-700"
         style={{ left: x(i.originalEta) }}
       >
         planned {hhmm(i.originalEta)}
@@ -250,7 +250,7 @@ export function DeadlineLine(props: {
         style={{ left: x(i.deadlineMinute) }}
       />
       <p
-        className="absolute -top-3 -translate-x-1/2 text-xs font-bold whitespace-nowrap"
+        className="absolute -top-3 -translate-x-1/2 text-sm font-bold whitespace-nowrap"
         style={{ left: x(i.deadlineMinute) }}
       >
         deadline {hhmm(i.deadlineMinute)}
@@ -262,7 +262,7 @@ export function DeadlineLine(props: {
             style={{ left: x(i.revisedEta) }}
           />
           <p
-            className={`absolute top-11 -translate-x-1/2 text-xs font-bold whitespace-nowrap ${late ? "text-rose-700" : "text-amber-700"}`}
+            className={`absolute top-11 -translate-x-1/2 text-sm font-bold whitespace-nowrap ${late ? "text-rose-700" : "text-amber-700"}`}
             style={{ left: x(i.revisedEta) }}
           >
             now {hhmm(i.revisedEta)}
@@ -305,7 +305,7 @@ export function TripReadout(props: {
           style={{ width: `${Math.round(share * 100)}%` }}
         />
       </div>
-      <p className="mt-1 flex flex-wrap justify-between gap-x-3 text-xs text-slate-600 tabular-nums">
+      <p className="mt-1 flex flex-wrap justify-between gap-x-3 text-sm text-slate-600 tabular-nums">
         <span>
           {Math.round(trip.kmDone)} of {Math.round(trip.kmTotal)} km
         </span>

@@ -45,6 +45,12 @@ export function stopText(s: NetworkSnapshot, stop: PlanStop): string {
       return `${truck} loads ${stop.units} units at ${place}.`;
     case "deliver":
       return `${truck} delivers ${stop.units} units to ${place}.`;
+    case "stranded":
+      return `${truck} stays at ${place} with its ${stop.units} units until they are moved across.`;
+    case "set-off":
+      return `${truck} sets off empty from ${place}.`;
+    case "return":
+      return `${truck} brings the ${stop.units} units back to ${place}, where they go back on the shelf.`;
   }
 }
 

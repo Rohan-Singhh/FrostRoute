@@ -75,9 +75,21 @@ export function planStops(
   );
   const units = (shipmentId: string) =>
     s.shipments.find((x) => x.id === shipmentId)?.quantity ?? 0;
+  const collected = new Set(
+    option.changes.newShipments.flatMap((n) =>
+      n.collect ? [n.collect.shipmentId] : [],
+    ),
+  );
   for (const r of option.changes.reroutes) {
     const x = s.shipments.find((sh) => sh.id === r.shipmentId);
-    if (r.destinationId !== undefined) {
+    if (collected.has(r.shipmentId) && r.destinationId !== undefined) {
+      stops.push({
+        vehicleId: r.vehicleId,
+        nodeId: r.destinationId,
+        action: "stranded",
+        units: units(r.shipmentId),
+      });
+    } else if (r.destinationId !== undefined) {
       stops.push({
         vehicleId: r.vehicleId,
         nodeId: r.destinationId,
@@ -116,6 +128,33 @@ export function planStops(
     }
   }
   for (const n of option.changes.newShipments) {
+    if (n.collect) {
+      const site = viaNodes(
+        s,
+        n.originId,
+        n.route.slice(0, n.collect.edgeIndex + 1),
+      );
+      const at = n.collect.edgeIndex === 0 ? n.originId : site[site.length - 1];
+      stops.push({
+        vehicleId: n.vehicleId,
+        nodeId: n.originId,
+        action: "set-off",
+        units: 0,
+      });
+      stops.push({
+        vehicleId: n.vehicleId,
+        nodeId: at ?? n.originId,
+        action: "collect",
+        units: n.quantity,
+      });
+      stops.push({
+        vehicleId: n.vehicleId,
+        nodeId: n.destinationId,
+        action: n.orderId === undefined ? "return" : "deliver",
+        units: n.quantity,
+      });
+      continue;
+    }
     if (!n.handoff) {
       stops.push({
         vehicleId: n.vehicleId,

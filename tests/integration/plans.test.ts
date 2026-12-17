@@ -130,14 +130,14 @@ describe("POST /runs/{id}/plans", () => {
       hospital!.comparison.notOffered.map((n) => n.strategy).sort(),
     ).toEqual(["pickup", "split"]);
     expect(p.evaluated).toBe(hospital!.comparison.options.length);
-    // Waiting is the baseline; the substitution's saving against it is not
-    // definitive, because its handling and vehicle costs are unknown.
+    // Waiting is the baseline; every cost is priced, so the comparison with
+    // the substitution is definitive.
     expect(hospital!.baselineId).toBe("wait:SHP-1");
     const sub = hospital!.againstBaseline.find(
       (b) => b.optionId === "substitute:SHP-1:WH-B:WH-D",
     );
-    expect(sub?.definitive).toBe(false);
-    expect(hospital!.comparison.partial).toBe(true);
+    expect(sub?.definitive).toBe(true);
+    expect(hospital!.comparison.partial).toBe(false);
     // B stores the original load while D supplies C.
     const subStops = hospital!.stops.find(
       (s) => s.optionId === "substitute:SHP-1:WH-B:WH-D",
@@ -216,8 +216,8 @@ describe("POST /runs/{id}/plans", () => {
     const own = await ask();
     // Waiting is cheapest at the contract's Rs 500 an hour late...
     expect(own.recommendedId).toBe("wait:SHP-1");
-    // ...but not once lateness costs Rs 5,000 an hour.
-    const dear = await ask([{ orderId: "ORD-1", paisePerHour: 500_000 }]);
+    // ...but not once lateness costs Rs 50,000 an hour.
+    const dear = await ask([{ orderId: "ORD-1", paisePerHour: 5_000_000 }]);
     expect(dear.recommendedId).not.toBe("wait:SHP-1");
     const winner = dear.options.find((o) => o.id === dear.recommendedId)!;
     expect(winner.arrivals[0]!.minutesLate).toBeLessThan(

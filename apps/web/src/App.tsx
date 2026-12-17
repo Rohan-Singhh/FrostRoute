@@ -15,6 +15,7 @@ import {
   requestPlans,
   sendClock,
   sendCompetingOrder,
+  sendEvent,
   sendFog,
   type ApproveResult,
   type CommandResult,
@@ -35,6 +36,7 @@ import {
 import { NetworkPanel } from "./panels/NetworkPanel";
 import { EventLog } from "./panels/EventLog";
 import { FogPanel, type FogRequest } from "./panels/FogPanel";
+import type { DayEvent } from "./events";
 import {
   PenaltyWhatIf,
   firstToShow,
@@ -127,7 +129,7 @@ function RunWorkspace(props: {
   notice?: string;
   busy: boolean;
   onCommand: (c: Command) => void;
-  onStartDay: (fog: FogRequest[]) => Promise<boolean>;
+  onStartDay: (events: DayEvent[]) => Promise<boolean>;
   /** Stops the clock if it runs, and says whether it did. */
   onPause: () => Promise<boolean>;
   /** Starts the clock if it is stopped. */
@@ -641,16 +643,23 @@ export default function App() {
       sendClock(saved.runId, saved.token, { ...c, expectedVersion }),
     );
 
+  const addEvent = (request: DayEvent) =>
+    request.kind === "fog" || request.kind === "accident"
+      ? addFog(request)
+      : change((saved, expectedVersion) =>
+          sendEvent(saved.runId, saved.token, { ...request, expectedVersion }),
+        );
+
   const addFog = (request: FogRequest) =>
     change((saved, expectedVersion) =>
       sendFog(saved.runId, saved.token, { ...request, expectedVersion }),
     );
 
   /** The scenario screen's button: the fog first, then the clock, then the live view. */
-  async function startDay(fog: FogRequest[]): Promise<boolean> {
+  async function startDay(fog: DayEvent[]): Promise<boolean> {
     // One at a time: each change carries the version the one before produced.
     // A retry resends the same event IDs, which the API treats as done.
-    for (const f of fog) if (!(await addFog(f))) return false;
+    for (const f of fog) if (!(await addEvent(f))) return false;
     const now = latest.current;
     if (now.kind === "ready" && !now.synced.run.clock.running) {
       if (!(await command({ action: "play" }))) return false;

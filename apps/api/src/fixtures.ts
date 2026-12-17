@@ -1,4 +1,5 @@
 import {
+  BreakdownOpsSchema,
   FixtureSchema,
   RateCardSchema,
   RoadStretchesSchema,
@@ -15,6 +16,7 @@ import fogScenario from "../../../data/scenarios/fog.json";
 import corridorRates from "../../../data/rates.json";
 import corridorStretches from "../../../data/road-stretches.json";
 import warehouseOps from "../../../data/scenarios/warehouse.json";
+import breakdownOps from "../../../data/scenarios/breakdown.json";
 
 /**
  * Runs can only be created from these. Users never upload network data.
@@ -67,6 +69,7 @@ const CONTEXTS: Record<string, () => RecoveryContext> = {
     rates: RateCardSchema.parse(corridorRates),
     stretches: RoadStretchesSchema.parse(corridorStretches),
     ops: WarehouseOpsSchema.parse(warehouseOps),
+    breakdowns: BreakdownOpsSchema.parse(breakdownOps),
   }),
 };
 const parsedContexts = new Map<string, RecoveryContext>();

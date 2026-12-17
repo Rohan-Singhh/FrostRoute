@@ -10,15 +10,21 @@ import {
   CreateRunRequestSchema,
   CreatedRunSchema,
   DEFAULT_SIM_SPEED,
+  BreakdownOpsSchema,
+  BreakdownRequestSchema,
   FogEventRequestSchema,
   HORIZON_MINUTE,
+  SpeedLimitRequestSchema,
   MAX_DISRUPTIONS,
   RUN_TOKEN_HEADER,
   RunViewSchema,
+  WinterRulesSchema,
   type ClockCommand,
   type CompetingOrderRequest,
   type Disruption,
+  type BreakdownRequest,
   type FogEventRequest,
+  type SpeedLimitRequest,
   type RunEvent,
   type RunView,
 } from "../../../../packages/contracts/src/index";
@@ -26,6 +32,7 @@ import {
   advanceTo,
   edgesInZone,
   roundMinute,
+  routeTimeline,
   simMinuteAt,
   summarizeInventory,
 } from "../../../../packages/engine/src/index";
@@ -33,6 +40,11 @@ import type { ApiRequest, RouteResult, Logger } from "../app";
 import { FIXTURE_IDS, loadFixture } from "../fixtures";
 import { ConflictError, RunLimitError, type RunRepo } from "../storage/runRepo";
 import type { StoredRun } from "../storage/runItems";
+import breakdownOps from "../../../../data/scenarios/breakdown.json";
+import winterRules from "../../../../data/scenarios/winter-rules.json";
+
+const BREAKDOWNS = BreakdownOpsSchema.parse(breakdownOps);
+const WINTER_RULES = WinterRulesSchema.parse(winterRules);
 
 export const RUN_TTL_SECONDS = 24 * 60 * 60;
 export const DEFAULT_RUNS_PER_DAY = 200;
@@ -412,9 +424,15 @@ export function settle(previous: StoredRun, minute: number, record: Recorder) {
   return { snapshot: advanced.snapshot, events };
 }
 
-/** Identifies a fog request by its content, so a retry is told apart from a reused ID. */
+/** Identifies a request by its content, so a retry is told apart from a reused ID. */
+function digestOf(parts: unknown[]): string {
+  return createHash("sha256")
+    .update(JSON.stringify(parts), "utf8")
+    .digest("hex");
+}
+
 export function fogDigest(r: FogEventRequest): string {
-  const canonical = JSON.stringify([
+  return digestOf([
     r.eventId,
     r.kind,
     r.zoneId,
@@ -423,14 +441,28 @@ export function fogDigest(r: FogEventRequest): string {
     r.effect.type,
     r.effect.type === "slowdown" ? r.effect.speedPercent : null,
   ]);
-  return createHash("sha256").update(canonical, "utf8").digest("hex");
 }
 
+const EVENT_HELP =
+  'Send {"eventId": uuid, "kind": "fog" | "accident", "zoneId", "startMinute", "endMinute", "effect": {"type": "slowdown", "speedPercent": 10-90} | {"type": "closure"}, "expectedVersion"}; {"eventId", "kind": "speed-limit", "ruleId", "expectedVersion"}; or {"eventId", "kind": "breakdown", "vehicleId", "nodeId", "cause": "tyre-burst" | "battery" | "engine", "expectedVersion"}';
+
+/** Works out the disruption for a request at a minute, or the problem with it. */
+type Builder = (
+  snapshot: StoredRun["snapshot"],
+  minute: number,
+) =>
+  | Omit<Disruption, "id" | "requestDigest" | "injectedMinute">
+  | {
+      problem: string;
+    };
+
 /**
- * POST /runs/{id}/events — adds a simulated fog event. Settles movement to
- * now, resolves the zone to roads and stores the event, all in one
- * version-checked transaction. Retrying the same event ID with the same
- * content returns the run unchanged, whatever its version.
+ * POST /runs/{id}/events — adds a simulated event: fog, a pile-up, a
+ * seasonal speed limit, a truck breakdown or (handled separately) a
+ * competing order. Settles movement to now, works out what the event does
+ * and stores it, all in one version-checked transaction. Retrying the same
+ * event ID with the same content returns the run unchanged, whatever its
+ * version.
  */
 export async function fogEvent(
   deps: RunDeps,
@@ -444,25 +476,64 @@ export async function fogEvent(
   if (kind === "competing-order") {
     return competingOrder(deps, req, runId, parsed.json, error);
   }
-  const request = FogEventRequestSchema.safeParse(parsed.json);
-  if (!request.success) {
-    return error(
-      400,
-      "bad-request",
-      'Send {"eventId": uuid, "kind": "fog", "zoneId", "startMinute", "endMinute", "effect": {"type": "slowdown", "speedPercent": 10-90} | {"type": "closure"}, "expectedVersion"}',
-    );
+  if (kind === "speed-limit") {
+    const r = SpeedLimitRequestSchema.safeParse(parsed.json);
+    if (!r.success) return error(400, "bad-request", EVENT_HELP);
+    return addEvent(deps, req, runId, error, {
+      eventId: r.data.eventId,
+      expectedVersion: r.data.expectedVersion,
+      digest: digestOf([r.data.eventId, r.data.kind, r.data.ruleId]),
+      build: (snapshot, minute) => speedLimitFor(snapshot, r.data, minute),
+    });
   }
+  if (kind === "breakdown") {
+    const r = BreakdownRequestSchema.safeParse(parsed.json);
+    if (!r.success) return error(400, "bad-request", EVENT_HELP);
+    return addEvent(deps, req, runId, error, {
+      eventId: r.data.eventId,
+      expectedVersion: r.data.expectedVersion,
+      digest: digestOf([
+        r.data.eventId,
+        r.data.kind,
+        r.data.vehicleId,
+        r.data.nodeId,
+        r.data.cause,
+      ]),
+      build: (snapshot, minute) => breakdownFor(snapshot, r.data, minute),
+    });
+  }
+  const request = FogEventRequestSchema.safeParse(parsed.json);
+  if (!request.success) return error(400, "bad-request", EVENT_HELP);
+  return addEvent(deps, req, runId, error, {
+    eventId: request.data.eventId,
+    expectedVersion: request.data.expectedVersion,
+    digest: fogDigest(request.data),
+    build: (snapshot, minute) => fogFor(snapshot, request.data, minute),
+  });
+}
+
+async function addEvent(
+  deps: RunDeps,
+  req: ApiRequest,
+  runId: string,
+  error: ErrorFn,
+  e: {
+    eventId: string;
+    expectedVersion: number;
+    digest: string;
+    build: Builder;
+  },
+): Promise<RouteResult> {
   const opened = await openRun(deps, req, runId, error);
   if ("failed" in opened) return opened.failed;
   const previous = opened.run;
   const now = deps.now();
-  const digest = fogDigest(request.data);
 
   const existing = previous.snapshot.disruptions.find(
-    (d) => d.id === request.data.eventId,
+    (d) => d.id === e.eventId,
   );
   if (existing) {
-    return existing.requestDigest === digest
+    return existing.requestDigest === e.digest
       ? { statusCode: 200, body: toRunView(previous, now) }
       : error(
           409,
@@ -470,7 +541,7 @@ export async function fogEvent(
           "This event ID was already used for a different event",
         );
   }
-  if (request.data.expectedVersion !== previous.meta.stateVersion) {
+  if (e.expectedVersion !== previous.meta.stateVersion) {
     return error(
       409,
       "conflict",
@@ -488,7 +559,7 @@ export async function fogEvent(
     );
   }
 
-  const next = applyFog(previous, request.data, digest, now);
+  const next = applyDisruption(previous, e.eventId, e.digest, e.build, now);
   if ("problem" in next) return error(400, "bad-request", next.problem);
   try {
     await deps.repo.saveRun(previous, next);
@@ -504,11 +575,15 @@ export async function fogEvent(
   }
   const added = next.snapshot.disruptions.at(-1)!;
   deps.logger.info({
-    msg: "fog event",
+    msg: "event",
     requestId: req.requestId,
     runId,
     disruptionId: added.id,
+    kind: added.kind,
     zoneId: added.zoneId,
+    ruleId: added.ruleId,
+    vehicleId: added.vehicleId,
+    nodeId: added.nodeId,
     effect: added.effect.type,
     startMinute: added.startMinute,
     endMinute: added.endMinute,
@@ -519,13 +594,14 @@ export async function fogEvent(
 }
 
 /**
- * The run with a fog event added, or the problem with the request. Fog never
+ * The run with an event added, or the problem with the request. Nothing
  * starts before the current minute: what already happened stays as it was.
  */
-export function applyFog(
+export function applyDisruption(
   previous: StoredRun,
-  request: FogEventRequest,
+  eventId: string,
   digest: string,
+  build: Builder,
   now: Date,
 ): StoredRun | { problem: string } {
   const { meta } = previous;
@@ -533,39 +609,30 @@ export function applyFog(
   if (minute >= HORIZON_MINUTE) {
     return { problem: "The simulated day is over. Reset the run first." };
   }
-  const zone = previous.snapshot.fogZones.find((z) => z.id === request.zoneId);
-  if (!zone) {
-    const known = previous.snapshot.fogZones.map((z) => z.id).join(", ");
-    return { problem: `Unknown fog zone. Use one of: ${known}` };
-  }
-  // The client's clock may lag the server's by a request's round trip.
-  const startMinute = Math.max(request.startMinute, Math.ceil(minute));
-  if (request.endMinute <= startMinute) {
-    return {
-      problem: `This fog would be over before it starts: it is already minute ${Math.ceil(minute)}`,
-    };
-  }
-  const edgeIds = edgesInZone(previous.snapshot, zone);
-  if (!edgeIds.length) {
-    return { problem: `Fog zone ${zone.id} covers no roads` };
-  }
-
   const at = now.toISOString();
   let seq = meta.eventSeq;
   const record: Recorder = (e) => ({ seq: ++seq, at, ...e });
   const { snapshot, events } = settle(previous, minute, record);
-  const disruption: Disruption = {
-    id: request.eventId,
-    kind: "fog",
-    zoneId: zone.id,
-    edgeIds,
+  const built = build(snapshot, minute);
+  if ("problem" in built) return built;
+  const disruption = {
+    ...built,
+    id: eventId,
     injectedMinute: minute,
-    startMinute,
-    endMinute: request.endMinute,
-    effect: request.effect,
     requestDigest: digest,
-  };
-  events.push(record({ kind: "fog", minute, disruptionId: disruption.id }));
+  } as Disruption;
+  events.push(
+    record({
+      kind: disruption.kind,
+      minute,
+      disruptionId: disruption.id,
+      ...(disruption.vehicleId ? { vehicleId: disruption.vehicleId } : {}),
+      ...(disruption.nodeId &&
+      snapshot.locations.some((l) => l.id === disruption.nodeId)
+        ? { locationId: disruption.nodeId }
+        : {}),
+    }),
+  );
   return {
     meta: {
       ...meta,
@@ -579,6 +646,134 @@ export function applyFog(
     },
     events: [...previous.events, ...events],
     ...keptReceipts(previous),
+  };
+}
+
+/** Fog or a pile-up over a belt of road, from the request's times. */
+function fogFor(
+  snapshot: StoredRun["snapshot"],
+  request: FogEventRequest,
+  minute: number,
+): ReturnType<Builder> {
+  const zone = snapshot.fogZones.find((z) => z.id === request.zoneId);
+  if (!zone) {
+    const known = snapshot.fogZones.map((z) => z.id).join(", ");
+    return { problem: `Unknown fog zone. Use one of: ${known}` };
+  }
+  // The client's clock may lag the server's by a request's round trip.
+  const startMinute = Math.max(request.startMinute, Math.ceil(minute));
+  if (request.endMinute <= startMinute) {
+    return {
+      problem: `This event would be over before it starts: it is already minute ${Math.ceil(minute)}`,
+    };
+  }
+  const edgeIds = edgesInZone(snapshot, zone);
+  if (!edgeIds.length) {
+    return { problem: `Fog zone ${zone.id} covers no roads` };
+  }
+  if (request.kind === "accident" && request.effect.type !== "closure") {
+    return { problem: "A pile-up closes the road: send a closure." };
+  }
+  return {
+    kind: request.kind,
+    zoneId: zone.id,
+    edgeIds,
+    startMinute,
+    endMinute: request.endMinute,
+    effect: request.effect,
+  };
+}
+
+/** A seasonal speed limit, from now to the end of the day. */
+function speedLimitFor(
+  snapshot: StoredRun["snapshot"],
+  request: SpeedLimitRequest,
+  minute: number,
+): ReturnType<Builder> {
+  const rule = WINTER_RULES.rules.find((r) => r.id === request.ruleId);
+  if (!rule) {
+    return {
+      problem: `Unknown rule. Use one of: ${WINTER_RULES.rules.map((r) => r.id).join(", ")}`,
+    };
+  }
+  const assumed = snapshot.roads.speedsKmh?.expressway ?? 55;
+  const percent = Math.floor((rule.limitKmh / assumed) * 100);
+  if (percent >= 100) {
+    return {
+      problem: `${rule.title} is above the ${assumed} km/h the network assumes for a loaded truck, so it changes nothing.`,
+    };
+  }
+  if (snapshot.disruptions.some((d) => d.ruleId === rule.id)) {
+    return { problem: `${rule.title} is already in force.` };
+  }
+  return {
+    kind: "speed-limit",
+    ruleId: rule.id,
+    edgeIds: rule.edgeIds,
+    startMinute: Math.ceil(minute),
+    endMinute: HORIZON_MINUTE,
+    effect: {
+      type: "slowdown",
+      speedPercent: Math.max(10, Math.min(90, percent)),
+    },
+  };
+}
+
+/**
+ * A breakdown when the truck reaches a node still ahead on its current trip
+ * (or where it is held now), lasting the cause's repair time.
+ */
+function breakdownFor(
+  snapshot: StoredRun["snapshot"],
+  request: BreakdownRequest,
+  minute: number,
+): ReturnType<Builder> {
+  const v = snapshot.vehicles.find((x) => x.id === request.vehicleId);
+  if (!v) return { problem: "Unknown truck." };
+  if (
+    snapshot.disruptions.some(
+      (d) =>
+        d.kind === "breakdown" && d.vehicleId === v.id && d.endMinute > minute,
+    )
+  ) {
+    return { problem: `${v.name} has already broken down.` };
+  }
+  const trip = snapshot.shipments
+    .filter((x) => x.vehicleId === v.id && x.status !== "delivered")
+    .sort(
+      (a, b) => a.departMinute - b.departMinute || a.id.localeCompare(b.id),
+    )[0];
+  if (!trip || trip.handoff || trip.collect) {
+    return { problem: `${v.name} is not on a trip it could break down on.` };
+  }
+  const t = routeTimeline(snapshot, trip);
+  const held = t.holds.find(
+    (h) => h.startMinute <= minute && minute < h.endMinute,
+  );
+  const reach =
+    held?.nodeId === request.nodeId
+      ? minute
+      : t.legs.find((l) => l.toNode === request.nodeId && l.endMinute >= minute)
+          ?.endMinute;
+  if (reach === undefined || request.nodeId === trip.destinationId) {
+    return {
+      problem: `${v.name} does not reach that place again before it delivers.`,
+    };
+  }
+  const repair = BREAKDOWNS.causes[request.cause].repairMinutes;
+  const startMinute = Math.max(Math.ceil(minute), Math.ceil(reach - 1e-6));
+  if (startMinute >= HORIZON_MINUTE) {
+    return { problem: `${v.name} gets there after the simulated day ends.` };
+  }
+  return {
+    kind: "breakdown",
+    vehicleId: v.id,
+    nodeId: request.nodeId,
+    cause: request.cause,
+    edgeIds: [],
+    startMinute,
+    endMinute: Math.min(HORIZON_MINUTE, startMinute + repair),
+    effect: { type: "closure" },
   };
 }
 

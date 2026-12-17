@@ -166,7 +166,7 @@ describe("the larger benchmark fixture", () => {
 
   it("leaves the demo corridor alone: it carries one load per truck, so the shared-truck rules never apply to it", () => {
     const s = loadFixture("winter-corridor")!.snapshot;
-    expect(s.vehicles).toHaveLength(3);
+    expect(s.vehicles).toHaveLength(4);
     for (const x of s.shipments) expect(tripMates(s, x)).toEqual([]);
   });
 

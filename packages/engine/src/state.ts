@@ -135,6 +135,15 @@ export function validateNetwork(s: NetworkSnapshot): Violation[] {
     }
   }
   for (const v of s.vehicles) {
+    // A truck that broke down by the road may be left standing where it
+    // stopped, once a relief truck has taken its load.
+    const brokenHere = s.disruptions.some(
+      (d) =>
+        d.kind === "breakdown" &&
+        d.vehicleId === v.id &&
+        d.nodeId === v.locationId,
+    );
+    if (brokenHere) continue;
     requireKind(
       v.locationId,
       ["warehouse", "hub", "customer"],
@@ -225,6 +234,47 @@ export function validateNetwork(s: NetworkSnapshot): Violation[] {
       );
     }
   }
+  // Relief trips: a truck collects a broken-down truck's whole load at a
+  // node on its route. The load must end there, and be collected once.
+  for (const y of s.shipments) {
+    if (!y.collect) continue;
+    successors.set(y.collect.shipmentId, [
+      ...(successors.get(y.collect.shipmentId) ?? []),
+      y.id,
+    ]);
+    const from = shipmentsById.get(y.collect.shipmentId);
+    let site: string | null = null;
+    try {
+      const t = routeTimeline(s, y);
+      site = t.legs[y.collect.edgeIndex]?.fromNode ?? null;
+    } catch {
+      // Reported with the route checks below.
+    }
+    if (!from) {
+      add(
+        "handoff-invalid",
+        `Shipment ${y.id} collects unknown shipment ${y.collect.shipmentId}`,
+      );
+    } else if (
+      from.destinationId !== site ||
+      from.skuId !== y.skuId ||
+      from.quantity !== y.quantity
+    ) {
+      add(
+        "handoff-invalid",
+        `Shipment ${y.id} does not collect the whole of ${from.id} where it stops`,
+      );
+    }
+    if (y.handoff) {
+      add(
+        "handoff-invalid",
+        `Shipment ${y.id} cannot both ride on another trip and collect a load`,
+      );
+    }
+  }
+  const collected = new Set(
+    s.shipments.flatMap((y) => (y.collect ? [y.collect.shipmentId] : [])),
+  );
   for (const [fromId, ys] of successors) {
     if (ys.length > 1) {
       add(
@@ -245,9 +295,12 @@ export function validateNetwork(s: NetworkSnapshot): Violation[] {
     if (x.orderId !== undefined && !order)
       add("unknown-reference", `Shipment ${x.id}: unknown order ${x.orderId}`);
     // A shipment with no order is a transfer, and only a warehouse receives
-    // one, or a hub where the load is handed over to another truck.
+    // one, or a hub where the load is handed over to another truck. A load
+    // collected from a broken-down truck ends wherever that truck stopped.
     const handedOn = successors.has(x.id);
-    if (x.orderId === undefined) {
+    if (collected.has(x.id)) {
+      // Checked with the relief trip above.
+    } else if (x.orderId === undefined) {
       requireKind(
         x.destinationId,
         handedOn ? ["hub"] : ["warehouse"],
@@ -262,11 +315,13 @@ export function validateNetwork(s: NetworkSnapshot): Violation[] {
         `Shipment ${x.id}: unknown vehicle ${x.vehicleId}`,
       );
     requireKind(x.originId, ["warehouse", "hub"], `Shipment ${x.id} origin`);
-    requireKind(
-      x.destinationId,
-      handedOn ? ["hub"] : ["customer", "warehouse"],
-      `Shipment ${x.id} destination`,
-    );
+    if (!collected.has(x.id)) {
+      requireKind(
+        x.destinationId,
+        handedOn ? ["hub"] : ["customer", "warehouse"],
+        `Shipment ${x.id} destination`,
+      );
+    }
     if ((x.status === "delivered") !== (x.deliveredMinute !== undefined)) {
       add(
         "shipment-state",
@@ -306,8 +361,9 @@ export function validateNetwork(s: NetworkSnapshot): Violation[] {
       l.litres += x.quantity * sku.unitVolumeLitres;
       load.set(x.vehicleId, l);
     }
-    // A handed-over load is not held in stock at the hub: it comes off a truck.
-    if (x.status === "planned" && !x.handoff) {
+    // A handed-over or collected load is not held in stock at its origin: it
+    // comes off another truck.
+    if (x.status === "planned" && !x.handoff && !x.collect) {
       const key = `${x.originId}/${x.skuId}`;
       plannedFrom.set(key, (plannedFrom.get(key) ?? 0) + x.quantity);
     }
@@ -364,12 +420,25 @@ export function validateNetwork(s: NetworkSnapshot): Violation[] {
   // Disruptions name a known zone and known roads, and start no earlier than injected.
   const zoneIds = new Set(s.fogZones.map((z) => z.id));
   const edgeIds = new Set(s.roads.edges.map((e) => e.id));
+  const nodeIds = new Set([
+    ...s.locations.map((l) => l.id),
+    ...s.roads.junctions.map((j) => j.id),
+  ]);
   for (const d of s.disruptions) {
-    if (!zoneIds.has(d.zoneId)) {
+    if (d.zoneId !== undefined && !zoneIds.has(d.zoneId)) {
       add(
         "unknown-reference",
         `Disruption ${d.id}: unknown fog zone ${d.zoneId}`,
       );
+    }
+    if (d.vehicleId !== undefined && !vehicles.has(d.vehicleId)) {
+      add(
+        "unknown-reference",
+        `Disruption ${d.id}: unknown vehicle ${d.vehicleId}`,
+      );
+    }
+    if (d.nodeId !== undefined && !nodeIds.has(d.nodeId)) {
+      add("unknown-reference", `Disruption ${d.id}: unknown node ${d.nodeId}`);
     }
     for (const e of d.edgeIds) {
       if (!edgeIds.has(e)) {
@@ -399,9 +468,13 @@ export function validateNetwork(s: NetworkSnapshot): Violation[] {
 export function summarizeInventory(s: NetworkSnapshot): InventorySummary[] {
   const warehouseIds = new Set(s.warehouses.map((w) => w.locationId));
   const handedTo = new Map(
-    s.shipments
-      .filter((y) => y.handoff)
-      .map((y) => [y.handoff!.fromShipmentId, y]),
+    s.shipments.flatMap((y) =>
+      y.handoff
+        ? [[y.handoff.fromShipmentId, y] as const]
+        : y.collect
+          ? [[y.collect.shipmentId, y] as const]
+          : [],
+    ),
   );
   type X = NetworkSnapshot["shipments"][number];
   const counted = (x: X): "in-transit" | "delivered" | null => {
@@ -411,7 +484,9 @@ export function summarizeInventory(s: NetworkSnapshot): InventorySummary[] {
       if (x.status === "planned" || next.status === "delivered") return null;
       return "in-transit";
     }
-    if (x.handoff) {
+    // A relief trip's units are the collected load's: counted in transit on
+    // that shipment until delivered, like a handover.
+    if (x.handoff || x.collect) {
       return x.status === "delivered" && !warehouseIds.has(x.destinationId)
         ? "delivered"
         : null;

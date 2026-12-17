@@ -148,7 +148,7 @@ function fogStates(s: NetworkSnapshot, minute: number) {
         : d.effect.type === "closure"
           ? "closure"
           : "slowdown";
-    raise(zones, d.zoneId, state);
+    if (d.zoneId !== undefined) raise(zones, d.zoneId, state);
     for (const e of d.edgeIds) raise(roads, e, state);
   }
   return { zones, roads };

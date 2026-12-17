@@ -1,4 +1,5 @@
 import type {
+  BreakdownOps,
   NetworkSnapshot,
   OptionArrival,
   RateCard,
@@ -10,7 +11,7 @@ import type {
   WarehouseOps,
 } from "../../../contracts/src/index";
 import { orderImpacts } from "../disruption";
-import { routeTimeline } from "../movement";
+import { holdMinutes, routeTimeline } from "../movement";
 import {
   NO_CHANGE,
   priceQuantities,
@@ -34,6 +35,12 @@ import { detourPlans } from "./strategies/detour";
 import { substitutePlans } from "./strategies/substitute";
 import { MAX_PICKUPS, pickupPlans } from "./strategies/pickup";
 import { MAX_SPLITS, splitPlans } from "./strategies/split";
+import {
+  activeBreakdown,
+  MAX_RESCUES,
+  recoverPlans,
+  rescuePlans,
+} from "./strategies/rescue";
 
 /**
  * Costed recovery options for orders at risk. Pure: the same snapshot,
@@ -49,6 +56,11 @@ export interface RecoveryContext {
    * only when it is given.
    */
   ops?: WarehouseOps;
+  /**
+   * Breakdown repair times and roadside transfer. Rescue and recovery runs
+   * for a broken-down truck are offered only when it is given.
+   */
+  breakdowns?: BreakdownOps;
 }
 
 /** Detours kept per shipment: the cheapest feasible ones. */
@@ -119,12 +131,9 @@ export function priceRoutePlan(
 ): RecoveryOption {
   const x = start.shipment;
   const eta = plan.timeline.arriveMinute;
-  const waitingMinutes = Math.round(
-    plan.timeline.holds.reduce(
-      (sum, h) => sum + h.endMinute - h.startMinute,
-      0,
-    ),
-  );
+  // A repair wait is the same under every plan, so it is not charged.
+  const held = holdMinutes(s, plan.timeline.holds);
+  const waitingMinutes = Math.round(held.charged);
   // Loads on the same trip ride with this one: same roads, same arrival.
   // Their orders are only passed by: each is measured against its arrival
   // without the plan, so a plan may not make one later unapproved.
@@ -167,7 +176,9 @@ export function priceRoutePlan(
           metres: routeMetres(s, plan.route) - start.baselineMetres,
         },
       ],
-      drivingMinutes: eta - start.baselineEta - waitingMinutes,
+      drivingMinutes: Math.round(
+        eta - start.baselineEta - held.charged - held.repair,
+      ),
       waitingMinutes,
       toll: tollDelta(ctx.rates, ctx.stretches, start.remaining, plan.route),
       late: arrivals.map((a) => ({
@@ -216,7 +227,12 @@ export function shipmentOptions(
     };
   }
   const wait = priceRoutePlan(s, ctx, start, waitPlan(s, start));
-  const { plans } = detourPlans(s, start);
+  // A broken-down truck cannot move until it is repaired: another road
+  // would not help it.
+  const broken = activeBreakdown(s, start.shipment.vehicleId, minute);
+  const { plans } = broken
+    ? { plans: [] as ReturnType<typeof detourPlans>["plans"] }
+    : detourPlans(s, start);
   const detours = plans
     .map((p) => priceRoutePlan(s, ctx, start, p))
     .filter((o) => o.feasible)
@@ -228,6 +244,12 @@ export function shipmentOptions(
     )
     .slice(0, MAX_DETOURS);
   const notOffered: NotOffered = [];
+  if (broken) {
+    notOffered.push({
+      strategy: "detour",
+      reason: `${s.vehicles.find((v) => v.id === start.shipment.vehicleId)?.name ?? start.shipment.vehicleId} cannot move until it is repaired, so another road would not help.`,
+    });
+  }
   const best = (drafts: OptionDraft[], most: number) =>
     drafts
       .map((d) => priceDraft(s, ctx, d))
@@ -236,6 +258,7 @@ export function shipmentOptions(
   let substitutes: RecoveryOption[] = [];
   let pickups: RecoveryOption[] = [];
   let splits: RecoveryOption[] = [];
+  let rescues: RecoveryOption[] = [];
   // A truck carrying other orders' loads on this trip is not diverted or
   // emptied for one of them: only plans that move the whole truck apply.
   const mates = tripMates(s, start.shipment);
@@ -257,6 +280,13 @@ export function shipmentOptions(
     if (pickup.reason) {
       notOffered.push({ strategy: "pickup", reason: pickup.reason });
     }
+    if (broken && ctx.breakdowns) {
+      const withBreakdowns = { ...withOps, breakdowns: ctx.breakdowns };
+      rescues = [
+        ...best(rescuePlans(s, start, minute, withBreakdowns), MAX_RESCUES),
+        ...best(recoverPlans(s, start, minute, withBreakdowns), MAX_RESCUES),
+      ];
+    }
     // A split only helps when no single warehouse can send the whole load.
     const whole = substitutes.find((o) => o.feasible);
     if (whole) {
@@ -273,7 +303,14 @@ export function shipmentOptions(
     }
   }
   return {
-    options: [wait, ...detours, ...substitutes, ...pickups, ...splits],
+    options: [
+      wait,
+      ...detours,
+      ...substitutes,
+      ...pickups,
+      ...splits,
+      ...rescues,
+    ],
     routesConsidered: plans.length,
     notOffered,
   };

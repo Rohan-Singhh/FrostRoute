@@ -12,6 +12,8 @@ const id = z
   .string()
   .regex(/^[A-Z][A-Z0-9-]{0,31}$/, "IDs are uppercase letters, digits and -");
 const count = z.number().int().nonnegative();
+/** A data file's own ID: lowercase words joined by -. */
+const slug = z.string().regex(/^[a-z][a-z0-9-]{0,40}$/);
 const positive = z.number().int().positive();
 const minute = z.number().int().nonnegative();
 const paise = z.number().int().nonnegative();
@@ -154,6 +156,20 @@ export const ShipmentSchema = z
       .object({ fromShipmentId: id, carrierShipmentId: id })
       .strict()
       .optional(),
+    /**
+     * A relief trip: the vehicle sets off empty, and at the node where
+     * route[edgeIndex] starts collects the whole load of shipment shipmentId
+     * (a truck broken down there). It leaves that node `minutes` after both
+     * have arrived. Its units are that shipment's, never the origin's stock.
+     */
+    collect: z
+      .object({
+        shipmentId: id,
+        edgeIndex: z.number().int().nonnegative(),
+        minutes: z.number().int().nonnegative(),
+      })
+      .strict()
+      .optional(),
     skuId: id,
     quantity: positive,
     originId: id,
@@ -258,19 +274,46 @@ const FogEffectSchema = z.discriminatedUnion("type", [
 ]);
 export type FogEffect = z.infer<typeof FogEffectSchema>;
 
+/** What can go wrong in a winter day on the corridor. */
+export const DisruptionKindSchema = z.enum([
+  /** Fog over a belt of road: a closure or a slowdown. */
+  "fog",
+  /** A fog pile-up: a belt of road closed while it is cleared. */
+  "accident",
+  /** A seasonal speed limit for trucks on some roads. */
+  "speed-limit",
+  /** One truck stops at a road node until it is repaired. */
+  "breakdown",
+]);
+export type DisruptionKind = z.infer<typeof DisruptionKindSchema>;
+
+export const BreakdownCauseSchema = z.enum(["tyre-burst", "battery", "engine"]);
+export type BreakdownCause = z.infer<typeof BreakdownCauseSchema>;
+
 /**
- * A time-bounded change to some roads. It only affects travel from
- * startMinute, which is never before the minute it was injected, so
- * completed travel never changes.
+ * A time-bounded change to some roads, or to one truck. It only affects
+ * travel from startMinute, which is never before the minute it was injected,
+ * so completed travel never changes.
+ *
+ * Road events (fog, accident, speed-limit) carry the roads they cover. A
+ * breakdown carries none: its truck cannot leave `nodeId` from startMinute
+ * (when it gets there) until endMinute (when it is repaired).
  */
 export const DisruptionSchema = z
   .object({
     /** Chosen by the client, so a retried request is recognised. */
     id: z.uuid(),
-    kind: z.literal("fog"),
-    zoneId: id,
-    /** Roads the zone covers, resolved by the server when the event is added. */
-    edgeIds: z.array(id).min(1).max(64),
+    kind: DisruptionKindSchema,
+    /** The fog belt, for fog and accidents. */
+    zoneId: id.optional(),
+    /** The rule's ID in the winter rules file, for a speed limit. */
+    ruleId: slug.optional(),
+    /** For a breakdown: the truck, where it stops and why. */
+    vehicleId: id.optional(),
+    nodeId: id.optional(),
+    cause: BreakdownCauseSchema.optional(),
+    /** Roads it covers, resolved by the server when the event is added. */
+    edgeIds: z.array(id).max(64),
     /** Simulation minute the event was injected. */
     injectedMinute: z.number().min(0).max(1440),
     startMinute: minute,
@@ -282,7 +325,24 @@ export const DisruptionSchema = z
   .strict()
   .refine((d) => d.endMinute > d.startMinute, {
     message: "a disruption must end after it starts",
-  });
+  })
+  .refine(
+    (d) =>
+      d.kind === "breakdown"
+        ? d.vehicleId !== undefined &&
+          d.nodeId !== undefined &&
+          d.cause !== undefined &&
+          d.edgeIds.length === 0 &&
+          d.effect.type === "closure"
+        : d.edgeIds.length > 0 &&
+          (d.kind === "speed-limit"
+            ? d.ruleId !== undefined
+            : d.zoneId !== undefined),
+    {
+      message:
+        "a road event names its roads and its zone or rule; a breakdown names its truck, place and cause",
+    },
+  );
 
 export const NetworkSnapshotSchema = z
   .object({
@@ -383,6 +443,9 @@ export const RunEventSchema = z
       "departed",
       "arrived",
       "fog",
+      "accident",
+      "speed-limit",
+      "breakdown",
       /** Another customer's order (simulated) set units aside at a warehouse. */
       "competing-order",
       /** A recovery plan was approved; receiptId names its receipt. */
@@ -432,7 +495,8 @@ export type ClockCommand = z.infer<typeof ClockCommandSchema>;
 export const FogEventRequestSchema = z
   .object({
     eventId: z.uuid(),
-    kind: z.literal("fog"),
+    /** Fog, or a pile-up that closes the same belt of road. */
+    kind: z.enum(["fog", "accident"]),
     zoneId: id,
     startMinute: minute.max(HORIZON_MINUTE),
     endMinute: minute.max(HORIZON_MINUTE),
@@ -444,6 +508,38 @@ export const FogEventRequestSchema = z
     message: "fog must end after it starts",
   });
 export type FogEventRequest = z.infer<typeof FogEventRequestSchema>;
+
+/**
+ * POST /runs/{id}/events with kind "speed-limit": a seasonal speed limit for
+ * trucks from the winter rules file, from now to the end of the day. The
+ * server works out the roads and slowdowns from the rule.
+ */
+export const SpeedLimitRequestSchema = z
+  .object({
+    eventId: z.uuid(),
+    kind: z.literal("speed-limit"),
+    ruleId: slug,
+    expectedVersion: positive,
+  })
+  .strict();
+export type SpeedLimitRequest = z.infer<typeof SpeedLimitRequestSchema>;
+
+/**
+ * POST /runs/{id}/events with kind "breakdown": a truck on its way breaks
+ * down when it reaches nodeId, a node still ahead on its route. The server
+ * works out when it gets there and how long the repair takes for the cause.
+ */
+export const BreakdownRequestSchema = z
+  .object({
+    eventId: z.uuid(),
+    kind: z.literal("breakdown"),
+    vehicleId: id,
+    nodeId: id,
+    cause: BreakdownCauseSchema,
+    expectedVersion: positive,
+  })
+  .strict();
+export type BreakdownRequest = z.infer<typeof BreakdownRequestSchema>;
 
 /**
  * POST /runs/{id}/events with kind "competing-order": a simulated order from

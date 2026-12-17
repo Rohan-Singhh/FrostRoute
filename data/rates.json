@@ -70,60 +70,115 @@
   "handling": {
     "label": "Handling at a warehouse",
     "unit": "unit",
-    "paise": null,
+    "paise": 800,
     "per": 1,
-    "basis": "unknown",
-    "sources": [],
-    "note": "No published figure found for unloading and receiving units at a warehouse. A plan that needs it is priced as partial: its total leaves this cost out and says so.",
-    "rounding": "Not charged: the rate is unknown.",
+    "basis": "assumption",
+    "sources": [
+      {
+        "title": "3PL warehousing services in India: costs and services (2026), IP Group",
+        "url": "https://ipgroup.co.in/3pl-warehousing-services-in-india/",
+        "seen": "2026-12-17"
+      },
+      {
+        "title": "CWC CFS APSEZ Mundra tariff, manual handling (w.e.f. 15 Jan 2024), Central Warehousing Corporation",
+        "url": "https://cewacor.nic.in/Docs/CWC_CFS _APSEZ _Mundra_Tariff_10wef15Jan2024.pdf",
+        "seen": "2026-12-17"
+      }
+    ],
+    "note": "Rs 8 a carton: the low end of the Rs 8 to 25 a carton that Indian 3PL warehouses publish for inbound handling of standard goods (unloading, receiving and scanning). Labour alone is cheaper: the Central Warehousing Corporation's manual handling tariff of Rs 150 a tonne is about Rs 1.80 for a 12 kg carton. Figures read from search results.",
+    "rounding": "Per carton, to the paisa.",
     "free": 0,
     "capPaise": null
   },
   "storage": {
     "label": "Storage",
     "unit": "unit-day",
-    "paise": null,
+    "paise": 100,
     "per": 1,
-    "basis": "unknown",
-    "sources": [],
-    "note": "No published figure found for holding units at a warehouse. A plan that needs it is priced as partial: its total leaves this cost out and says so.",
-    "rounding": "Not charged: the rate is unknown.",
+    "basis": "assumption",
+    "sources": [
+      {
+        "title": "How to start a warehouse management service business (pallet storage Rs 18 to 45 a day), IIFL",
+        "url": "https://www.iifl.com/blogs/gold-loan/how-to-start-a-warehouse-management-service-business",
+        "seen": "2026-12-17"
+      },
+      {
+        "title": "Storage for logistics and 3PL (Rs 3 to 4 per cubic foot a month), SafeStorage",
+        "url": "https://safestorage.in/business-storage/for-logistics-3pl",
+        "seen": "2026-12-17"
+      }
+    ],
+    "note": "Rs 1 a carton a day: about Rs 30 a pallet a day (the middle of the Rs 18 to 45 published for 3PL pallet storage) shared by the 30 cartons of 60 litres a 1.8 cubic metre pallet holds. A per-cubic-foot quote gives about Rs 0.25, so this errs high.",
+    "rounding": "Per carton-day, to the paisa.",
     "free": 0,
     "capPaise": null
   },
   "dispatch": {
     "label": "Dispatch handling",
     "unit": "unit",
-    "paise": null,
+    "paise": 1200,
     "per": 1,
-    "basis": "unknown",
-    "sources": [],
-    "note": "No published figure found for picking and loading a replacement dispatch. A plan that needs it is priced as partial: its total leaves this cost out and says so.",
-    "rounding": "Not charged: the rate is unknown.",
+    "basis": "assumption",
+    "sources": [
+      {
+        "title": "3PL warehousing services in India: costs and services (2026), IP Group",
+        "url": "https://ipgroup.co.in/3pl-warehousing-services-in-india/",
+        "seen": "2026-12-17"
+      },
+      {
+        "title": "How to choose a 3PL in India: costs and checklist, Racklify",
+        "url": "https://racklify.com/encyclopedia/how-to-choose-a-3pl-in-india-costs-checklist/",
+        "seen": "2026-12-17"
+      }
+    ],
+    "note": "Rs 12 a carton: the low end of the Rs 12 to 40 an order line Indian 3PLs publish for picking and packing. Whole cartons are picked and loaded with no repacking, which is why the low end is used.",
+    "rounding": "Per carton, to the paisa.",
     "free": 0,
     "capPaise": null
   },
   "vehicle": {
     "label": "Vehicle base charge",
     "unit": "trip",
-    "paise": null,
+    "paise": 1200000,
     "per": 1,
-    "basis": "unknown",
-    "sources": [],
-    "note": "No published figure found for sending a vehicle on an extra trip. A plan that needs it is priced as partial: its total leaves this cost out and says so.",
-    "rounding": "Not charged: the rate is unknown.",
+    "basis": "assumption",
+    "sources": [
+      {
+        "title": "Delhi to Agra truck transport (32 ft container, Rs 16,000 to 21,000), TruckGuru",
+        "url": "https://truckguru.co.in/delhi-to-agra-transport-service",
+        "seen": "2026-12-17"
+      },
+      {
+        "title": "Delhi to Noida truck transport (19 ft truck, Rs 9,750), FR8",
+        "url": "https://www.fr8.in/transport-service/delhi-transport-service/delhi-to-noida/",
+        "seen": "2026-12-17"
+      }
+    ],
+    "note": "Rs 12,000 a trip for having a truck on the road at all, with fuel and driver counted separately: a published Delhi to Agra hire of about Rs 18,500 (the middle of Rs 16,000 to 21,000) less its fuel (230 km at 4 km a litre and Rs 95.20 a litre, about Rs 5,500) and a driver's day (about Rs 1,000).",
+    "rounding": "Per trip.",
     "free": 0,
     "capPaise": null
   },
   "replenishment": {
     "label": "Replenishment",
     "unit": "unit",
-    "paise": null,
+    "paise": 6000,
     "per": 1,
-    "basis": "unknown",
-    "sources": [],
-    "note": "No published figure found for restocking units a warehouse still needs. A plan that needs it is priced as partial: its total leaves this cost out and says so.",
-    "rounding": "Not charged: the rate is unknown.",
+    "basis": "assumption",
+    "sources": [
+      {
+        "title": "Gurgaon to Lucknow truck transport (32 ft SXL, about Rs 34,600), FR8",
+        "url": "https://www.fr8.in/transport-service/gurgaon-transport-service/gurgaon-to-lucknow/",
+        "seen": "2026-12-17"
+      },
+      {
+        "title": "Sonipat to Lucknow truck transport (19 ft, about Rs 25,800), FR8",
+        "url": "https://www.fr8.in/transport-service/sonipat-transport-service/sonipat-to-lucknow/",
+        "seen": "2026-12-17"
+      }
+    ],
+    "note": "Rs 60 a carton to bring the same units back to the supplying warehouse by full truck from the NCR: a published Gurgaon to Lucknow 7 t full-truck rate of about Rs 34,600 over the 583 cartons of 12 kg it carries.",
+    "rounding": "Per carton, to the paisa.",
     "free": 0,
     "capPaise": null
   },

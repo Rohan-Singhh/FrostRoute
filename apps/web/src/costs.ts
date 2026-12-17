@@ -1,4 +1,5 @@
 import {
+  BreakdownOpsSchema,
   RateCardSchema,
   RoadStretchesSchema,
   WarehouseOpsSchema,
@@ -12,6 +13,7 @@ import type { RecoveryContext } from "../../../packages/engine/src/index";
 import rates from "../../../data/rates.json";
 import stretches from "../../../data/road-stretches.json";
 import warehouseOps from "../../../data/scenarios/warehouse.json";
+import breakdownOps from "../../../data/scenarios/breakdown.json";
 
 /**
  * The corridor's rate card, road stretches and warehouse operations, checked
@@ -21,6 +23,7 @@ export const RECOVERY_CONTEXT: RecoveryContext = {
   rates: RateCardSchema.parse(rates),
   stretches: RoadStretchesSchema.parse(stretches),
   ops: WarehouseOpsSchema.parse(warehouseOps),
+  breakdowns: BreakdownOpsSchema.parse(breakdownOps),
 };
 
 /** "₹3,100", "₹916.67", "−₹1,329.29": whole rupees, or paise to two places. */

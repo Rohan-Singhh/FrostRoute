@@ -10,3 +10,4 @@ export * from "./strategies/pickup";
 export * from "./strategies/split";
 export * from "./apply";
 export * from "./proposal";
+export * from "./strategies/rescue";

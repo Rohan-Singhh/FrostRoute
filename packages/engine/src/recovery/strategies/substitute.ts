@@ -5,7 +5,7 @@ import type {
   StockMove,
   WarehouseOps,
 } from "../../../../contracts/src/index";
-import { routeTimeline, type Timeline } from "../../movement";
+import { holdMinutes, routeTimeline, type Timeline } from "../../movement";
 import { NO_CHANGE, tollOn } from "../cost";
 import {
   closedRoads,
@@ -49,12 +49,17 @@ export interface SubstitutePick {
 const placeName = (s: NetworkSnapshot, id: string) => nodeName(s, id);
 
 /** Minutes driving and holding on a timeline, split by roads on or off a set. */
-function driven(t: Timeline, offRoute: (edgeId: string) => boolean) {
+function driven(
+  s: NetworkSnapshot,
+  t: Timeline,
+  offRoute: (edgeId: string) => boolean,
+) {
   let minutes = 0;
   for (const l of t.legs) {
     if (offRoute(l.edge.id)) minutes += l.endMinute - l.startMinute;
   }
-  const holding = t.holds.reduce((n, h) => n + h.endMinute - h.startMinute, 0);
+  // A broken-down truck's repair wait is the same under every plan.
+  const holding = holdMinutes(s, t.holds).charged;
   return { minutes, holding };
 }
 
@@ -64,12 +69,14 @@ export function freeVehicle(
   warehouseId: string,
   skuId: string,
   units: number,
+  exclude: ReadonlySet<string> = new Set(),
 ): string | null {
   const sku = s.skus.find((k) => k.id === skuId);
   const v = [...s.vehicles]
     .sort((a, b) => a.id.localeCompare(b.id))
     .find(
       (v) =>
+        !exclude.has(v.id) &&
         v.locationId === warehouseId &&
         v.status === "idle" &&
         !s.shipments.some(
@@ -131,6 +138,7 @@ export function substituteDraft(
   if (drivenPrefix(x, start).length + toStore.route.length === 0) return null;
   const storeTrip = routeTimeline(s, {
     id: x.id,
+    vehicleId: x.vehicleId,
     route: toStore.route,
     originId: start.nodeId,
     destinationId: pick.storageId,
@@ -172,8 +180,8 @@ export function substituteDraft(
     (n, id) => n + (edges.get(id)?.lengthMetres ?? 0),
     0,
   );
-  const store = driven(storeTrip, (id) => !planned.has(id));
-  const supply = driven(supplyTrip, () => true);
+  const store = driven(s, storeTrip, (id) => !planned.has(id));
+  const supply = driven(s, supplyTrip, () => true);
   const waitingMinutes = Math.round(store.holding + supply.holding);
 
   const rejections: Rejection[] = [];

@@ -4,7 +4,7 @@ import type {
   SupplyStep,
   WarehouseOps,
 } from "../../../../contracts/src/index";
-import { routeTimeline, type Timeline } from "../../movement";
+import { holdMinutes, routeTimeline, type Timeline } from "../../movement";
 import { NO_CHANGE, tollOn } from "../cost";
 import {
   closedRoads,
@@ -39,12 +39,17 @@ import { freeVehicle, routeBetween, storesByPreference } from "./substitute";
 export const MAX_SPLITS = 3;
 
 /** Minutes driving and holding on a timeline, for roads the test accepts. */
-function driven(t: Timeline, counts: (edgeId: string) => boolean) {
+function driven(
+  s: NetworkSnapshot,
+  t: Timeline,
+  counts: (edgeId: string) => boolean,
+) {
   let minutes = 0;
   for (const l of t.legs) {
     if (counts(l.edge.id)) minutes += l.endMinute - l.startMinute;
   }
-  const holding = t.holds.reduce((n, h) => n + h.endMinute - h.startMinute, 0);
+  // A broken-down truck's repair wait is the same under every plan.
+  const holding = holdMinutes(s, t.holds).charged;
   return { minutes, holding };
 }
 
@@ -85,6 +90,7 @@ export function splitDraft(
   }
   const storeTrip = routeTimeline(s, {
     id: x.id,
+    vehicleId: x.vehicleId,
     route: toStore.route,
     originId: start.nodeId,
     destinationId: plan.storageId,
@@ -141,8 +147,8 @@ export function splitDraft(
 
   const planned = new Set(start.remaining);
   const offRoads = toStore.route.filter((id) => !planned.has(id));
-  const store = driven(storeTrip, (id) => !planned.has(id));
-  const runs = trips.map((t) => driven(t, () => true));
+  const store = driven(s, storeTrip, (id) => !planned.has(id));
+  const runs = trips.map((t) => driven(s, t, () => true));
   const waitingMinutes = Math.round(
     store.holding + runs.reduce((n, r) => n + r.holding, 0),
   );

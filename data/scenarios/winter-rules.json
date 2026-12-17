@@ -1,0 +1,65 @@
+{
+  "id": "up-expressway-winter-limits",
+  "title": "Fog-season speed limits for trucks on Uttar Pradesh expressways",
+  "note": "Each winter the expressway authorities lower speed limits for the fog season. A limit only slows a truck on roads where the network's assumed truck speed is higher than the limit: the network assumes 55 km/h for a loaded truck on an expressway.",
+  "rules": [
+    {
+      "id": "upeida-agra-lucknow",
+      "title": "Agra–Lucknow Expressway: trucks 50 km/h by day",
+      "authority": "UPEIDA",
+      "limitKmh": 50,
+      "edgeIds": ["E-B-H", "E-H-KNJ", "E-KNJ-LKO"],
+      "basis": "sourced",
+      "note": "UPEIDA's fog-season order limits trucks and goods vehicles to 50 km/h by day and 40 km/h at night (15 Nov 2026 to 15 Feb 2027; the 2025–26 order was the same). The demo applies the day limit for the rest of the simulated day; the lower night limit is not modelled. Reports for this season are thinner than for the last, and one gives 60 km/h for heavy vehicles.",
+      "sources": [
+        {
+          "title": "Fog alert in Uttar Pradesh: speed limits slashed on expressways till February 15, India TV (18 Dec 2025)",
+          "url": "https://www.indiatvnews.com/uttar-pradesh/fog-alert-in-uttar-pradesh-speed-limits-slashed-on-expressways-overspeeding-to-invite-e-challan-till-february-15-2025-12-18-1022354",
+          "seen": "2026-12-17"
+        },
+        {
+          "title": "UP weather update: speed limits cut on five expressways, Udaipur Kiran",
+          "url": "https://udaipurkiran.com/up-weather-update-dense-fog-reduces-visibility-to-10-metres-speed-limits-cut-on-five-expressways/",
+          "seen": "2026-12-17"
+        }
+      ]
+    },
+    {
+      "id": "yeida-yamuna",
+      "title": "Yamuna Expressway: heavy vehicles 60 km/h",
+      "authority": "YEIDA",
+      "limitKmh": 60,
+      "edgeIds": ["E-GRN-JWR", "E-JWR-MTR", "E-MTR-B"],
+      "basis": "sourced",
+      "note": "YEIDA lowers the limit for heavy vehicles from 80 to 60 km/h from 25 Nov 2026 to 15 Feb 2027. The network already assumes 55 km/h for a loaded truck, so this limit changes no travel time here.",
+      "sources": [
+        {
+          "title": "Yamuna Expressway speed limit cut for winter, UNI (24 Nov 2026)",
+          "url": "https://www.uniindia.com/north-india/admin-up-yamuna-e-way-speed-limit/255691",
+          "seen": "2026-12-17"
+        },
+        {
+          "title": "Yamuna Expressway speed limit reduced for light and heavy vehicles from November 25, Prabhat Khabar",
+          "url": "https://www.prabhatkhabar.com/state/uttar-pradesh/yamuna-expressway-speed-limit-reduced-light-heavy-vehicles-november-25-fog-safety2026",
+          "seen": "2026-12-17"
+        }
+      ]
+    }
+  ],
+  "accident": {
+    "defaultHours": 2,
+    "note": "Fog pile-ups close stretches of these expressways most winters. When a 10–12 vehicle pile-up hit the Agra–Lucknow Expressway near Unnao on 14 Dec 2025, traffic was held for about 2 hours; the Mathura pile-up on the Yamuna Expressway on 16 Dec 2025 stopped the Agra–Noida carriageway for longer.",
+    "sources": [
+      {
+        "title": "Dense fog triggers multiple-vehicle collision on Agra–Lucknow Expressway, Amar Ujala (15 Dec 2025)",
+        "url": "https://www.amarujala.com/uttar-pradesh/agra/dense-fog-triggers-multiple-vehicle-collision-on-agra-lucknow-expressway-2025-12-15",
+        "seen": "2026-12-17"
+      },
+      {
+        "title": "Dense fog triggers deadly pile-up on Yamuna Expressway, Business Today (16 Dec 2025)",
+        "url": "https://www.businesstoday.in/india/story/4-dead-25-injured-as-dense-fog-triggers-deadly-pile-up-on-yamuna-expressway-vehicles-catch-fire-506751-2025-12-16",
+        "seen": "2026-12-17"
+      }
+    ]
+  }
+}

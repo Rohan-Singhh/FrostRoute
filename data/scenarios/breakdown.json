@@ -1,0 +1,70 @@
+{
+  "id": "corridor-breakdown-ops",
+  "title": "Truck breakdowns on the corridor",
+  "note": "How long a broken-down truck stands, and how fast its load can be moved to a relief truck at the roadside. No Indian source publishes a truck response or repair time, so the times are assumptions built from the nearest published figures, each explained. Diesel waxing is left out: the plains of Uttar Pradesh and Delhi rarely get cold enough for it, and reports of it come from Ladakh and Himachal.",
+  "causes": {
+    "tyre-burst": {
+      "label": "Tyre burst",
+      "repairMinutes": 150,
+      "basis": "assumption",
+      "note": "About 1.5 h for a puncture mechanic to reach the truck plus about 1 h to change the wheel: NHAI itself notes that truck drivers often wait hours for one, and has ordered repair and puncture shops every 20 to 25 km. A burst with no usable spare takes 3 to 4 h.",
+      "sources": [
+        {
+          "title": "NHAI directs setting up more repair and puncture services on highway corridors, Autocar India",
+          "url": "https://www.autocarindia.com/industry/nhai-directs-setting-up-more-repair-puncture-services-on-highway-corridors-440047",
+          "seen": "2026-12-17"
+        }
+      ]
+    },
+    "battery": {
+      "label": "Dead battery",
+      "repairMinutes": 120,
+      "basis": "assumption",
+      "note": "About 1.5 h for a mechanic to arrive plus about 30 min to jump-start or fit a new battery. Cold mornings cause most winter breakdown calls: one industry figure puts winter breakdown requests 30 to 40% higher, mostly batteries and cold starts.",
+      "sources": [
+        {
+          "title": "Winter exposes what we ignore: why December breaks cars and EVs alike, Business Today (6 Jan 2026)",
+          "url": "https://www.businesstoday.in/opinion/columns/story/winter-exposes-what-we-ignore-why-december-breaks-cars-and-evs-alike-509669-2026-01-06",
+          "seen": "2026-12-17"
+        }
+      ]
+    },
+    "engine": {
+      "label": "Engine or clutch failure",
+      "repairMinutes": 480,
+      "basis": "assumption",
+      "note": "Not something a roadside mechanic fixes: the truck is towed to a workshop. Eight hours is a conservative wait for a same-day repair; many take longer.",
+      "sources": [
+        {
+          "title": "Roadside assistance charges (on-site repair only if it takes under 60 minutes, otherwise towing), Axis Bank",
+          "url": "https://www.axisbank.com/docs/default-source/default-document-library/road-side-assistance-charges.pdf",
+          "seen": "2026-12-17"
+        }
+      ]
+    }
+  },
+  "transshipSecondsPerUnit": {
+    "value": 24,
+    "basis": "assumption",
+    "note": "About 150 cartons an hour moved by hand from the broken-down truck straight onto the relief truck by both drivers and a helper: half the 180 to 400 cases per worker-hour measured for hand-stacked freight in warehouses, for a roadside with no dock.",
+    "sources": [
+      {
+        "title": "Manual unloading productivity for floor-loaded cases (USDA-linked study)",
+        "url": "https://ageconsearch.umn.edu/record/310885/files/mrr282.pdf",
+        "seen": "2026-12-17"
+      }
+    ]
+  },
+  "paperworkMinutes": {
+    "value": 10,
+    "basis": "assumption",
+    "note": "Before goods move on in another vehicle, Part B of their e-way bill must be updated with the new vehicle number and the reason (breakdown or transshipment). The rule is published; the ten minutes it takes on a phone is an assumption.",
+    "sources": [
+      {
+        "title": "E-way bill rules for transshipment of goods, ClearTax",
+        "url": "https://cleartax.in/s/gst-eway-bill-rules-transshipment-goods",
+        "seen": "2026-12-17"
+      }
+    ]
+  }
+}

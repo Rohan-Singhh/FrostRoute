@@ -16,7 +16,8 @@ import { Pill } from "./NetworkPanel";
 /** A fog request without its version: the caller adds the run's current one. */
 export interface FogRequest {
   eventId: string;
-  kind: "fog";
+  /** Fog, or a pile-up that closes the same belt of road. */
+  kind: "fog" | "accident";
   zoneId: string;
   startMinute: number;
   endMinute: number;

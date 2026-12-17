@@ -139,6 +139,7 @@ describe("run items", () => {
       "VEHICLE#TRK-1",
       "VEHICLE#TRK-2",
       "VEHICLE#TRK-3",
+      "VEHICLE#TRK-4",
       "STOCK#WH-A#SKU-BLANKET",
       "STOCK#WH-B#SKU-BLANKET",
       "STOCK#WH-D#SKU-BLANKET",
@@ -177,7 +178,7 @@ describe("DynamoRunRepo runs", () => {
     expect(send).toHaveBeenCalledTimes(1);
     const input = (send.mock.calls[0]![0] as TransactWriteCommand).input;
     const ops = input.TransactItems!;
-    expect(ops).toHaveLength(12);
+    expect(ops).toHaveLength(13);
     expect(ops[0]!.Update).toMatchObject({
       Key: { PK: "SYSTEM", SK: "RUNS#2026-12-18" },
       ConditionExpression: "attribute_not_exists(#count) OR #count < :max",

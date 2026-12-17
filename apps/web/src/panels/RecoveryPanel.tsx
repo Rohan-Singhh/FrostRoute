@@ -33,6 +33,8 @@ export const NOT_OFFERED_LABEL: Record<RecoveryOption["strategy"], string> = {
   substitute: "Another warehouse",
   pickup: "A passing truck",
   split: "Splitting the order",
+  rescue: "A relief truck",
+  recover: "Supplying and recovering the load",
 };
 
 /** What the comparison measures, and every rate behind it, with sources. */

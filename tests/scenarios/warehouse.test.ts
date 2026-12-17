@@ -550,27 +550,49 @@ describe("on the demo corridor", () => {
     }
   });
 
-  it("with Agra–Etawah closed, stores the load at Agra and supplies the hospital from Kanpur, on time but partly unpriced", () => {
+  it("with Agra–Etawah closed, stores the load at Agra and supplies the hospital from Kanpur, on time and fully priced", () => {
     const s = structuredClone(loadFixture("winter-corridor")!.snapshot);
     s.disruptions = [closure(s, "FOG-AGE")];
     const now = advanceTo(s, 30).snapshot;
     const c = orderRecovery(now, "ORD-1", 30, corridorCtx)!;
     const subs = c.options.filter((o) => o.strategy === "substitute");
     const feasible = subs.filter((o) => o.feasible);
-    expect(feasible.map((o) => o.id)).toEqual(["substitute:SHP-1:WH-B:WH-D"]);
+    // Kanpur, on time; and Delhi DC with its spare truck, on other roads and late.
+    expect(feasible.map((o) => o.id)).toEqual([
+      "substitute:SHP-1:WH-B:WH-D",
+      "substitute:SHP-1:WH-B:WH-A",
+    ]);
+    expect(feasible[1]!.arrivals[0]!.minutesLate).toBeGreaterThan(0);
     const sub = feasible[0]!;
     // Agra is on Truck 1's route, so the diversion adds no distance for it.
     expect(sub.costs.some((l) => l.label.endsWith("Truck 1"))).toBe(false);
     expect(sub.arrivals[0]!.minutesLate).toBe(0);
     const wait = c.options.find((o) => o.strategy === "wait")!;
     expect(wait.arrivals[0]!.minutesLate).toBeGreaterThan(0);
-    // Handling, storage, dispatch, vehicle and replenishment have no source.
-    expect(sub.partial).toBe(true);
-    expect(c.partial).toBe(true);
+    // Every cost is priced: handling, storage, dispatch, the extra vehicle
+    // and restocking Kanpur as labelled assumptions.
+    expect(sub.partial).toBe(false);
+    expect(c.partial).toBe(false);
     expect(
-      sub.costs.filter((l) => l.amountPaise === null).map((l) => l.kind),
-    ).toEqual(["handling", "storage", "dispatch", "vehicle", "replenishment"]);
-    // Delhi and Agra have no free truck; Jaipur's reserved 60 are never used.
+      sub.costs
+        .filter((l) =>
+          [
+            "handling",
+            "storage",
+            "dispatch",
+            "vehicle",
+            "replenishment",
+          ].includes(l.kind),
+        )
+        .map((l) => [l.kind, l.amountPaise]),
+    ).toEqual([
+      ["handling", 80_000],
+      ["storage", 10_000],
+      ["dispatch", 120_000],
+      ["vehicle", 1_200_000],
+      ["replenishment", 600_000],
+    ]);
+    // Agra has no free truck; Jaipur's reserved 60 are never used.
     for (const o of subs.filter((x) => !x.feasible)) {
       expect(o.rejections.map((r) => r.code)).toContain("no-vehicle");
     }

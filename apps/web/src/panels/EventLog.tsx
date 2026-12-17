@@ -45,11 +45,17 @@ export function EventLog({
   };
 
   const at = (m: number) => clockAt(m, run.clockStartLabel);
-  const fog = (id?: string) => {
+  const REPORTED: Record<string, string> = {
+    fog: "Fog reported",
+    accident: "Pile-up reported",
+    "speed-limit": "Speed limit in force",
+    breakdown: "Breakdown reported",
+  };
+  const fog = (kind: string, id?: string) => {
     const d = live.disruptions.find((x) => x.id === id);
     return d
-      ? `Fog reported. ${describeFog(d, live, at)}`
-      : "Fog reported (cleared by a later reset)";
+      ? `${REPORTED[kind] ?? "Event reported"}. ${describeFog(d, live, at)}`
+      : `${REPORTED[kind] ?? "Event reported"} (cleared by a later reset)`;
   };
 
   const approved = (receiptId?: string) => {
@@ -63,12 +69,20 @@ export function EventLog({
     ...run.events.map((e) => ({
       key: `s${e.seq}`,
       minute: e.minute,
-      simulated: e.kind === "fog" || e.kind === "competing-order",
+      simulated:
+        e.kind === "fog" ||
+        e.kind === "accident" ||
+        e.kind === "speed-limit" ||
+        e.kind === "breakdown" ||
+        e.kind === "competing-order",
       text:
         e.kind === "departed" || e.kind === "arrived"
           ? movement(e)
-          : e.kind === "fog"
-            ? fog(e.disruptionId)
+          : e.kind === "fog" ||
+              e.kind === "accident" ||
+              e.kind === "speed-limit" ||
+              e.kind === "breakdown"
+            ? fog(e.kind, e.disruptionId)
             : e.kind === "approved"
               ? approved(e.receiptId)
               : e.kind === "competing-order"

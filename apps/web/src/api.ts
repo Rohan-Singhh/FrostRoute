@@ -137,6 +137,13 @@ export const sendClock = (
 export const sendFog = (runId: string, token: string, event: FogEventRequest) =>
   postToRun(runId, token, "events", event);
 
+/** POST /runs/{id}/events for a pile-up, speed limit or breakdown. Resending the same eventId is safe. */
+export const sendEvent = (
+  runId: string,
+  token: string,
+  event: { eventId: string; kind: string; expectedVersion: number },
+) => postToRun(runId, token, "events", event);
+
 /** POST /runs/{id}/events with a simulated competing order. Resending the same eventId is safe. */
 export const sendCompetingOrder = (
   runId: string,

@@ -303,6 +303,121 @@ export interface PlanChanges {
 const isHub = (s: NetworkSnapshot, id: string) =>
   s.locations.find((l) => l.id === id)?.kind === "hub";
 
+const nodeLabel = (s: NetworkSnapshot, id: string) =>
+  s.locations.find((l) => l.id === id)?.name ??
+  s.roads.junctions.find((j) => j.id === id)?.name ??
+  id;
+
+/** The node where route[index] starts, walking from `from`. */
+function nodeAt(
+  s: NetworkSnapshot,
+  from: string,
+  route: readonly string[],
+  index: number,
+): string | null {
+  const edges = new Map(s.roads.edges.map((e) => [e.id, e]));
+  let at = from;
+  for (let i = 0; i < index; i++) {
+    const e = edges.get(route[i]!);
+    if (!e) return null;
+    at = e.from === at ? e.to : e.to === at ? e.from : "";
+    if (!at) return null;
+  }
+  return at;
+}
+
+/**
+ * A relief trip collecting a broken-down truck's load: the truck that
+ * collects must be free at its warehouse and able to carry the load, the
+ * load must end where the relief trip stops for it, and that must be where
+ * its truck has broken down (or a hub). A load brought back to a warehouse
+ * must have room there within its receiving hours.
+ */
+export function collectRejections(
+  s: NetworkSnapshot,
+  plan: PlanChanges,
+  n: NewShipment & { collect: NonNullable<NewShipment["collect"]> },
+  ops?: WarehouseOps,
+): Rejection[] {
+  const out: Rejection[] = [];
+  out.push(
+    ...vehicleRejections(s, n.vehicleId, n.originId, n.skuId, n.quantity),
+  );
+  const site = nodeAt(s, n.originId, n.route, n.collect.edgeIndex);
+  const from = s.shipments.find((x) => x.id === n.collect.shipmentId);
+  const leg = plan.changes.reroutes.find(
+    (r) => r.shipmentId === n.collect.shipmentId,
+  );
+  if (!from || from.status === "delivered" || !site) {
+    return [
+      ...out,
+      {
+        code: "no-handover",
+        message: "The load to collect is no longer on its truck.",
+      },
+    ];
+  }
+  const truck = vehicleName(s, from.vehicleId);
+  if ((leg?.destinationId ?? from.destinationId) !== site) {
+    out.push({
+      code: "no-handover",
+      message: `${truck}'s load does not stop at ${nodeLabel(s, site)}.`,
+    });
+  }
+  if (from.quantity !== n.quantity || from.skuId !== n.skuId) {
+    out.push({
+      code: "invalid",
+      message: `The whole of ${truck}'s load must be collected.`,
+    });
+  }
+  const broken = s.disruptions.some(
+    (d) =>
+      d.kind === "breakdown" &&
+      d.vehicleId === from.vehicleId &&
+      d.nodeId === site &&
+      d.endMinute > n.departMinute,
+  );
+  if (!broken && !isHub(s, site)) {
+    out.push({
+      code: "no-handover",
+      message: `${truck} has not broken down at ${nodeLabel(s, site)}, so its load is not moved to another truck there.`,
+    });
+  }
+  if (s.warehouses.some((w) => w.locationId === n.destinationId)) {
+    let arrive = n.departMinute;
+    try {
+      arrive = routeTimeline(s, {
+        id: "collect-check",
+        vehicleId: n.vehicleId,
+        route: n.route,
+        originId: n.originId,
+        destinationId: n.destinationId,
+        departMinute: n.departMinute,
+        notBefore: [
+          {
+            edgeIndex: n.collect.edgeIndex,
+            minute: n.departMinute + n.collect.minutes,
+          },
+        ],
+      }).arriveMinute;
+    } catch {
+      out.push({
+        code: "no-route",
+        message: "The new route is not a road path.",
+      });
+    }
+    out.push(
+      ...storageRejections(
+        s,
+        ops,
+        { warehouseId: n.destinationId, skuId: n.skuId, units: n.quantity },
+        arrive,
+      ),
+    );
+  }
+  return out;
+}
+
 /** A customer's name for an order, for messages. */
 const orderCustomer = (s: NetworkSnapshot, orderId: string) => {
   const order = s.orders.find((o) => o.id === orderId);
@@ -423,7 +538,11 @@ export function orderRejections(
       .map((r) => r.shipmentId),
   );
   const orderIds = [
-    ...new Set(plan.changes.newShipments.map((n) => n.orderId)),
+    ...new Set(
+      plan.changes.newShipments.flatMap((n) =>
+        n.orderId === undefined ? [] : [n.orderId],
+      ),
+    ),
   ];
   for (const orderId of orderIds) {
     const order = s.orders.find((o) => o.id === orderId);
@@ -554,6 +673,15 @@ export function rejectionsFor(
       out.push(...routeRejections(s, r.route, r.fromMinute));
     }
     if (r.destinationId === undefined) continue;
+    // A load collected from a broken-down truck is checked with the relief
+    // trip that collects it.
+    if (
+      plan.changes.newShipments.some(
+        (n) => n.collect?.shipmentId === r.shipmentId,
+      )
+    ) {
+      continue;
+    }
     // A load taken to a hub is handed over there; the shipment that takes it
     // on is checked with the new shipments.
     if (isHub(s, r.destinationId)) {
@@ -581,6 +709,7 @@ export function rejectionsFor(
     try {
       arrive = routeTimeline(s, {
         id: x.id,
+        vehicleId: x.vehicleId,
         route: r.route,
         originId: r.fromNodeId,
         destinationId: r.destinationId,
@@ -606,6 +735,12 @@ export function rejectionsFor(
     out.push(...routeRejections(s, x.route, x.departMinute));
     if (x.handoff) {
       out.push(...handoffRejections(s, plan, { ...x, handoff: x.handoff }));
+      continue;
+    }
+    if (x.collect) {
+      out.push(
+        ...collectRejections(s, plan, { ...x, collect: x.collect }, ops),
+      );
       continue;
     }
     out.push(...substitutionRejections(s, x.orderId, x.originId, x.skuId));

@@ -305,8 +305,18 @@ describe("pricing rules", () => {
   });
 
   it("marks a cost with no figure unknown, and the plan partial", () => {
-    const corridor = RateCardSchema.parse(corridorRates);
-    expect(corridor.handling.paise).toBeNull();
+    // The corridor card prices everything; take one figure away to check
+    // that an unknown rate stays unknown.
+    const priced = RateCardSchema.parse(corridorRates);
+    const corridor = {
+      ...priced,
+      handling: {
+        ...priced.handling,
+        paise: null,
+        basis: "unknown" as const,
+        sources: [],
+      },
+    };
     const lines = priceQuantities(synthetic(), corridor, {
       ...NO_CHANGE,
       distance: [{ vehicleId: "TRK-2", metres: 20_000 }],

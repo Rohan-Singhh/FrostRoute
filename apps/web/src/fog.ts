@@ -3,6 +3,7 @@ import type {
   FogEffect,
   NetworkSnapshot,
 } from "../../../packages/contracts/src/index";
+import { eventLine } from "./events";
 
 /**
  * The demo fog the fog form opens on. It is sent as an ordinary fog event;
@@ -24,6 +25,10 @@ export function describeFog(
   s: NetworkSnapshot,
   at: (minute: number) => string,
 ): string {
+  // Speed limits and breakdowns are not belts of fog: say what they are.
+  if (d.zoneId === undefined) {
+    return eventLine(s, d, (m) => at(m).replace(/ .*$/, ""));
+  }
   const zone = s.fogZones.find((z) => z.id === d.zoneId)?.name ?? d.zoneId;
   const effect =
     d.effect.type === "closure"

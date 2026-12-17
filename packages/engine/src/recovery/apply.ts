@@ -311,6 +311,10 @@ export function planSignature(o: Pick<RecoveryOption, "strategy" | "changes">) {
       vehicleId: n.vehicleId,
       route: n.route,
       handoff: n.handoff ?? null,
+      collect: n.collect
+        ? { shipmentId: n.collect.shipmentId, edgeIndex: n.collect.edgeIndex }
+        : null,
+      receiveAs: n.receiveAs ?? null,
     })),
     stockMoves: o.changes.stockMoves,
   });

@@ -26,6 +26,10 @@ const ICONS: Record<RecoveryOption["strategy"], ReactNode> = {
   ),
   pickup: <path d="M3 12h7M14 12h7M10 8l4 4-4 4" />,
   split: <path d="M12 21V12M12 12L5 5M12 12l7-7M5 5v4M5 5h4M19 5v4M19 5h-4" />,
+  rescue: (
+    <path d="M2 8h10v8H2zM12 11h4l3 3v2h-7zM5 19.5a1.6 1.6 0 1 0 0-.1M16 19.5a1.6 1.6 0 1 0 0-.1M15 4l3 3-3 3M18 7h-6" />
+  ),
+  recover: <path d="M4 7h11l-3-3M15 7l-3 3M20 17H9l3 3M9 17l3-3" />,
 };
 
 const Icon = ({ strategy }: { strategy: RecoveryOption["strategy"] }) => (
@@ -48,9 +52,12 @@ const Icon = ({ strategy }: { strategy: RecoveryOption["strategy"] }) => (
 export function plainTitle(s: NetworkSnapshot, o: RecoveryOption): string {
   const place = (id: string) =>
     s.locations.find((l) => l.id === id)?.name ?? id;
+  const truck = (id: string) => s.vehicles.find((v) => v.id === id)?.name ?? id;
   switch (o.strategy) {
     case "wait":
-      return "Wait for the road to open";
+      return /repaired/.test(o.title)
+        ? "Wait for the repair"
+        : "Wait for the road to open";
     case "detour":
       return "Take another road";
     case "substitute":
@@ -61,6 +68,14 @@ export function plainTitle(s: NetworkSnapshot, o: RecoveryOption): string {
       return "Hand over to a passing truck";
     case "split":
       return "Split between two warehouses";
+    case "rescue":
+      return o.rescue
+        ? `Send ${truck(o.rescue.relief.vehicleId)} to collect the load and deliver it`
+        : "Send a relief truck";
+    case "recover":
+      return o.rescue?.supply
+        ? `Send from ${place(o.rescue.supply.warehouseId)}; ${truck(o.rescue.relief.vehicleId)} brings the stuck load back`
+        : "Supply from another warehouse and bring the load back";
   }
 }
 
@@ -143,7 +158,7 @@ function OptionCard(props: {
           <span className="font-display block text-2xl leading-tight font-bold">
             {money(o.totalPaise)}
           </span>
-          <span className="text-xs text-slate-500">
+          <span className="text-sm text-slate-500">
             {o.partial
               ? "+ costs not priced yet"
               : o.totalPaise < 0
@@ -398,7 +413,7 @@ export function Fix(props: {
                       ]
                   ).map((t, i) => (
                     <li key={t} className="flex gap-3">
-                      <span className="flex size-6 flex-none items-center justify-center rounded-full bg-ink text-xs font-bold text-white">
+                      <span className="flex size-6 flex-none items-center justify-center rounded-full bg-ink text-sm font-bold text-white">
                         {i + 1}
                       </span>
                       <span>{t}</span>

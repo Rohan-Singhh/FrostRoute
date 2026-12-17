@@ -36,6 +36,8 @@ export const STRATEGY_ORDER: Record<Strategy, number> = {
   substitute: 2,
   pickup: 3,
   split: 4,
+  rescue: 5,
+  recover: 6,
 };
 
 const NONE: ReadonlySet<string> = new Set();

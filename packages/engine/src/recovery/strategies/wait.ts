@@ -11,11 +11,22 @@ export function waitPlan(s: NetworkSnapshot, start: TripStart): RoutePlan {
   const x = start.shipment;
   const timeline = legFrom(s, x, start.nodeId, start.minute, start.remaining);
   const first = timeline.holds[0];
-  const title = first
-    ? `Wait at ${nodeName(s, first.nodeId)} until the road reopens, then continue as planned`
-    : timeline.arriveMinute > start.baselineEta
-      ? "Keep to the planned route and drive on through the fog"
-      : "Keep to the planned route";
+  const repair = s.disruptions.find(
+    (d) => d.kind === "breakdown" && d.id === first?.disruptionId,
+  );
+  const vehicleName = s.vehicles.find((v) => v.id === x.vehicleId)?.name;
+  const title =
+    repair && first
+      ? `Wait for ${vehicleName ?? x.vehicleId} to be repaired at ${nodeName(s, first.nodeId)}, then continue as planned`
+      : first
+        ? `Wait at ${nodeName(s, first.nodeId)} until the road reopens, then continue as planned`
+        : timeline.arriveMinute > start.baselineEta
+          ? timeline.disruptionIds.some(
+              (id) => s.disruptions.find((d) => d.id === id)?.kind === "fog",
+            )
+            ? "Keep to the planned route and drive on through the fog"
+            : "Keep to the planned route and drive on at the lower speed"
+          : "Keep to the planned route";
   const vehicle = s.vehicles.find((v) => v.id === x.vehicleId)?.name;
   return {
     id: `wait:${x.id}`,
@@ -24,7 +35,13 @@ export function waitPlan(s: NetworkSnapshot, start: TripStart): RoutePlan {
     route: start.remaining,
     timeline,
     warnings: timeline.holds
-      .filter((h) => !h.permitted)
+      .filter(
+        (h) =>
+          !h.permitted &&
+          !s.disruptions.some(
+            (d) => d.kind === "breakdown" && d.id === h.disruptionId,
+          ),
+      )
       .map(
         (h) =>
           `${vehicle ?? x.vehicleId} would wait at ${nodeName(s, h.nodeId)}, which is not a permitted stop.`,
