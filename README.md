@@ -1,10 +1,10 @@
 # FrostRoute
 
-Winter freight recovery, built as a TypeScript monorepo. This checkpoint verifies local connectivity. The network simulator and AWS deployment come later.
+Winter freight recovery, built in TypeScript. This checkpoint proves the full AWS path: an Amplify-hosted page calls API Gateway, a Lambda reads DynamoDB, and the page shows the result. The network simulator comes next.
 
 ## Run locally
 
-Use Node.js 24 and npm. From the repository root run:
+Use Node.js 24 and npm. From the repository root:
 
 ```sh
 npm ci
@@ -12,16 +12,58 @@ npm run check
 npm run dev
 ```
 
-Open the local address printed by Vite. **Connected** means GET /health returned the expected service and status. Check again repeats the request. No AWS credentials are needed.
+Open the address Vite prints. **Connected** with storage `memory` means the local API answered. No AWS access is needed locally: the dev server runs the same API code against in-memory storage.
 
 ## Commands
 
-- `npm run check` runs type checking, lint, unit tests and both builds.
-- `npm run format` formats source and tests.
-- `npm run build` outputs the site to apps/web/dist and the Lambda bundle to apps/api/dist/handler.cjs.
+| Command                  | What it does                                                                       |
+| ------------------------ | ---------------------------------------------------------------------------------- |
+| `npm run check`          | Type checking, lint, unit tests and both builds. CI runs this on every push.       |
+| `npm run dev`            | Local site and API on http://localhost:5173                                        |
+| `npm run build`          | Lambda bundle to `apps/api/dist/lambda/` and site to `apps/web/dist/`              |
+| `npm run deploy`         | Builds the Lambda and deploys the AWS stack (asks before changing anything)        |
+| `npm run seed`           | Writes the version record `/health` reads. `-- --remove` deletes it.               |
+| `npm run smoke`          | Checks the deployed API, including CORS. `-- --expect unavailable` before seeding. |
+| `npm run infra:validate` | Lints `infra/template.yaml` with SAM                                               |
+| `npm run format`         | Formats source, tests and scripts                                                  |
+
+## Deploy to AWS
+
+Needs the AWS CLI v2, the SAM CLI and a signed-in session (`aws login`). The stack lives in your default region (`aws configure get region`).
+
+1. **Deploy the API and table.** The script prints the account, region and stack, then SAM shows the change set and waits for `y`.
+   ```sh
+   npm run deploy -- --alert-email you@example.com
+   ```
+   Copy the printed **API URL**. The cost alert emails you once usage passes US$2.50 of the US$5 monthly budget.
+2. **Check the explicit unavailable state**, then seed and check again:
+   ```sh
+   npm run smoke -- --expect unavailable
+   npm run seed
+   npm run smoke
+   ```
+3. **Host the site.** In the Amplify console choose _Create new app → GitHub_, pick this repository and `main`. Amplify reads `amplify.yml`. Under _Advanced settings_ add the environment variable `VITE_API_URL` = the API URL from step 1, then deploy. The build fails on purpose if the variable is missing.
+4. **Allow the hosted origin in CORS** using the Amplify domain, e.g. `https://main.d1234abcd.amplifyapp.com`:
+   ```sh
+   npm run deploy -- --web-origin https://main.d1234abcd.amplifyapp.com
+   npm run smoke
+   ```
+   Later deploys reuse the saved origin and email, so plain `npm run deploy` is enough.
+5. **Trace a request.** Open the Amplify URL in an incognito window and note the **Request ID**. Every Lambda log line for that request carries the same `requestId`:
+   ```sh
+   aws logs tail <LogGroupName from deploy> --since 15m
+   ```
+
+### Teardown
+
+```sh
+sam delete --stack-name frostroute-dev
+```
+
+Then delete the Amplify app in the console. The table and logs are removed with the stack.
 
 ## Configuration
 
-Vite development serves the Lambda health handler locally. For a deployed API set VITE_API_URL in apps/web/.env.local or in the frontend build environment and restart Vite or rebuild. The production web output needs a configured backend or a same-origin /health route. Never put credentials in frontend environment variables.
+`VITE_API_URL` points the site at a deployed API. Locally, leave it empty to use the dev server, or set it in `apps/web/.env.local` to call AWS from `npm run dev` (CORS allows `http://localhost:5173`). Never put credentials in `VITE_` variables: they are bundled into public JavaScript.
 
 See [architecture](docs/ARCHITECTURE.md).

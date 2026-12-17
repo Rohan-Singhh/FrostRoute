@@ -1,26 +1,25 @@
-import { useState, useEffect } from "react";
-import { HealthSchema } from "../../../packages/contracts/src/index";
+import { useEffect, useState } from "react";
+import { apiBase, fetchHealth, type HealthResult } from "./api";
 
-const base = (import.meta.env.VITE_API_URL ?? "").replace(/\/$/, "");
-const url = base + "/health";
+type View = { kind: "checking" } | HealthResult;
+
+const reasonText: Record<string, string> = {
+  "version-record-missing": "The version record has not been seeded yet.",
+  "version-record-invalid": "The stored version record is malformed.",
+  "storage-unreachable": "The API could not read its table.",
+};
 
 export default function App() {
-  const [status, setStatus] = useState<
-    "Checking" | "Connected" | "Unavailable"
-  >("Checking");
+  const [view, setView] = useState<View>({ kind: "checking" });
   const [attempt, retry] = useState(0);
+
   useEffect(() => {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 5000);
+    const timer = setTimeout(() => controller.abort(), 8000);
     let active = true;
-    fetch(url, { signal: controller.signal, cache: "no-store" })
-      .then(async (r) => {
-        if (!r.ok) throw Error("HTTP error");
-        HealthSchema.parse(await r.json());
-        if (active) setStatus("Connected");
-      })
-      .catch(() => {
-        if (active) setStatus("Unavailable");
+    fetchHealth(controller.signal)
+      .then((result) => {
+        if (active) setView(result);
       })
       .finally(() => clearTimeout(timer));
     return () => {
@@ -29,6 +28,23 @@ export default function App() {
       controller.abort();
     };
   }, [attempt]);
+
+  const health = view.kind === "health" ? view.health : null;
+  const label =
+    view.kind === "checking"
+      ? "Checking"
+      : health?.status === "ok"
+        ? "Connected"
+        : health
+          ? "Unavailable"
+          : "Unreachable";
+  const tone =
+    label === "Connected"
+      ? "text-emerald-700"
+      : label === "Checking"
+        ? "text-slate-500"
+        : "text-red-700";
+
   return (
     <main className="min-h-screen grid place-items-center p-6">
       <section className="w-full max-w-lg rounded-2xl bg-white p-8 shadow-sm">
@@ -38,26 +54,53 @@ export default function App() {
         <h1 className="mt-3 text-4xl font-bold tracking-tight">FrostRoute</h1>
         <div className="mt-8 flex flex-wrap justify-between gap-3 border-y border-slate-200 py-5">
           <span>
-            {base ? "Configured API" : "Local API"} <code>/health</code>
+            {apiBase ? "Configured API" : "Local API"} <code>/health</code>
           </span>
-          <strong
-            role="status"
-            className={
-              status === "Connected"
-                ? "text-emerald-700"
-                : status === "Unavailable"
-                  ? "text-red-700"
-                  : "text-slate-500"
-            }
-          >
-            {status}
+          <strong role="status" className={tone}>
+            {label}
           </strong>
         </div>
+        <dl className="mt-5 grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-sm">
+          {health?.status === "ok" && (
+            <>
+              <dt className="text-slate-500">Version</dt>
+              <dd data-testid="version">{health.version}</dd>
+              <dt className="text-slate-500">Seeded</dt>
+              <dd>{new Date(health.seededAt).toLocaleString()}</dd>
+            </>
+          )}
+          {health?.status === "unavailable" && (
+            <>
+              <dt className="text-slate-500">Reason</dt>
+              <dd data-testid="reason">
+                {reasonText[health.reason] ?? health.reason}
+              </dd>
+            </>
+          )}
+          {health && (
+            <>
+              <dt className="text-slate-500">Storage</dt>
+              <dd>{health.storage}</dd>
+              <dt className="text-slate-500">Request ID</dt>
+              <dd>
+                <code className="break-all" data-testid="request-id">
+                  {health.requestId}
+                </code>
+              </dd>
+            </>
+          )}
+          {view.kind === "unreachable" && (
+            <>
+              <dt className="text-slate-500">Detail</dt>
+              <dd>{view.detail}</dd>
+            </>
+          )}
+        </dl>
         <button
           className="mt-6 rounded-lg bg-slate-900 px-4 py-2 text-sm text-white cursor-pointer disabled:opacity-50"
-          disabled={status === "Checking"}
+          disabled={view.kind === "checking"}
           onClick={() => {
-            setStatus("Checking");
+            setView({ kind: "checking" });
             retry((n) => n + 1);
           }}
         >

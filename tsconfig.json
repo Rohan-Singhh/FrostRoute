@@ -4,6 +4,7 @@
     "apps/*/src",
     "apps/web/vite.config.ts",
     "packages/*/src",
-    "tests"
+    "tests",
+    "scripts"
   ]
 }

@@ -9,10 +9,16 @@
     "dev": "vite apps/web",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "vitest run",
-    "lint": "eslint apps packages tests",
-    "build": "esbuild apps/api/src/handler.ts --bundle --platform=node --target=node24 --outfile=apps/api/dist/handler.cjs && vite build apps/web",
+    "lint": "eslint apps packages tests scripts",
+    "build": "npm run build:api && npm run build:web",
+    "build:api": "esbuild apps/api/src/handler.ts --bundle --platform=node --target=node24 --format=cjs --minify --sourcemap --outfile=apps/api/dist/lambda/index.js",
+    "build:web": "vite build apps/web",
     "check": "npm run typecheck && npm run lint && npm test && npm run build",
-    "format": "prettier --write apps/api/src apps/web/src apps/web/vite.config.ts packages tests eslint.config.js"
+    "format": "prettier --write apps/api/src apps/web/src apps/web/vite.config.ts packages tests scripts eslint.config.js",
+    "deploy": "node scripts/deploy.ts",
+    "seed": "node scripts/seed.ts",
+    "smoke": "node scripts/smoke.ts",
+    "infra:validate": "sam validate --lint -t infra/template.yaml"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.0",
@@ -22,7 +28,7 @@
     "@types/react": "^19.2.0",
     "@types/react-dom": "^19.2.0",
     "@vitejs/plugin-react": "^5.1.0",
-    "esbuild": "^0.27.0",
+    "esbuild": "^0.28.2",
     "eslint": "^10.0.0",
     "prettier": "^3.7.0",
     "tailwindcss": "^4.1.0",
@@ -32,6 +38,8 @@
     "vitest": "^4.0.0"
   },
   "dependencies": {
+    "@aws-sdk/client-dynamodb": "^3.1192.0",
+    "@aws-sdk/lib-dynamodb": "^3.1192.0",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
     "zod": "^4.1.0"
