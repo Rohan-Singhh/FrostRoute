@@ -7,7 +7,7 @@ import type { OrderImpact } from "../../../../packages/engine/src/index";
 import { duration } from "../costs";
 import { clockAt } from "../format";
 import { truckDetails } from "../places";
-import { orderLines } from "../story";
+import { approvedLate, orderLines } from "../story";
 import { ActionBar, Badge, DeadlineLine, TechDetails, bigButton } from "../ui";
 
 const TRUCK_COLOUR = {
@@ -53,8 +53,18 @@ export function Live(props: {
   const { run, live, impacts, minute } = props;
   const at = (m: number) => clockAt(m, run.clockStartLabel);
   const hhmm = (m: number) => at(m).replace(/ .*$/, "");
-  const lines = orderLines(live, impacts);
+  const all = orderLines(live, impacts);
+  // A delivery that will be late and nobody approved that leads the page.
+  const risky = all.find(
+    (l) =>
+      l.tone === "bad" &&
+      !l.impact.delivered &&
+      !approvedLate(run.receipts, l.impact),
+  );
+  const lines = risky ? [risky, ...all.filter((l) => l !== risky)] : all;
   const head = lines[0];
+  const accepted =
+    head && head.tone === "bad" && approvedLate(run.receipts, head.impact);
   const customer = (orderId: string) => {
     const id = live.orders.find((o) => o.id === orderId)?.customerId ?? "";
     return live.locations.find((l) => l.id === id)?.name ?? id;
@@ -63,7 +73,7 @@ export function Live(props: {
     const o = live.orders.find((x) => x.id === orderId);
     return o ? `${o.quantity} cartons` : "";
   };
-  const atRisk = head && head.tone === "bad" && !head.impact.delivered;
+  const atRisk = Boolean(risky);
   const delayed = head && head.tone === "warn";
   const allDone = lines.length > 0 && lines.every((l) => l.impact.delivered);
   const fixed = run.receipts.length > 0;
@@ -75,7 +85,7 @@ export function Live(props: {
     : null;
 
   let banner: ReactNode;
-  if (atRisk) {
+  if (atRisk && head) {
     const i = head.impact;
     banner = (
       <section
@@ -99,6 +109,27 @@ export function Live(props: {
           {hhmm(i.deadlineMinute)}. They now arrive at {hhmm(i.revisedEta)}.
         </p>
         <DeadlineLine impact={i} at={at} />
+      </section>
+    );
+  } else if (accepted && head) {
+    const i = head.impact;
+    banner = (
+      <section
+        className="rounded-3xl border border-amber-200 bg-amber-50 px-6 py-6 sm:px-7"
+        data-testid="all-clear"
+      >
+        <p className="text-sm font-bold tracking-wide text-amber-800 uppercase">
+          {i.delivered ? "Arrived late, as approved" : "Late, as you approved"}
+        </p>
+        <h1 className="font-display mt-2 text-3xl leading-tight font-bold sm:text-4xl">
+          {customer(head.orderId)}
+          {i.delivered ? " got its order at " : " gets its order at "}
+          {hhmm(i.revisedEta)}, {duration(i.minutesLate)} late.
+        </h1>
+        <p className="mt-1.5 text-slate-600" data-testid="situation">
+          You approved a plan that arrives after the {hhmm(i.deadlineMinute)}{" "}
+          deadline.
+        </p>
       </section>
     );
   } else if (delayed) {
@@ -260,7 +291,7 @@ export function Live(props: {
               onClick={props.onDone}
               data-testid="to-done"
             >
-              {fixed ? "See what you approved →" : "Finish →"}
+              {fixed ? "Track the delivery →" : "Finish →"}
             </button>
           </>
         ) : (

@@ -6,52 +6,128 @@ import type {
 import type { OrderImpact } from "../../../../packages/engine/src/index";
 import { duration, money } from "../costs";
 import { clockAt } from "../format";
-import { onArrivalText, shortId } from "../plans";
-import { TechDetails, bigButton } from "../ui";
+import { journey, type Journey } from "../places";
+import { shortId } from "../plans";
+import { ActionBar, TechDetails, bigButton } from "../ui";
+import { TruckChip } from "./Live";
 
-function Step(props: { when: string; text: string; done?: boolean }) {
-  return (
-    <li className="flex gap-3.5">
-      <span className="flex flex-col items-center">
-        <span
-          className={`mt-1 size-4 rounded-full ${props.done ? "bg-emerald-600" : "border-[3px] border-slate-300 bg-white"}`}
-        />
-        <span className="mt-1 w-0.5 flex-1 bg-line" />
-      </span>
-      <span className="pb-4">
-        <span className="block text-sm font-semibold text-slate-500">
-          {props.when}
+interface FeedRow {
+  key: string;
+  minute: number;
+  text: string;
+  truck: string | null;
+  /** The step that completes the order. */
+  final: boolean;
+}
+
+const truckNo = (name: string) => name.replace(/\D/g, "") || "•";
+
+function Feed(props: {
+  rows: FeedRow[];
+  minute: number;
+  hhmm: (m: number) => string;
+}) {
+  const { rows, minute } = props;
+  const nowAt = rows.findIndex((r) => r.minute > minute);
+  const done = nowAt < 0 ? rows.length : nowAt;
+  const item = (r: FeedRow, i: number) => {
+    const past = i < done;
+    return (
+      <li
+        key={r.key}
+        className="flex gap-3"
+        data-testid="feed-row"
+        data-done={past}
+      >
+        <span className="flex flex-col items-center">
+          <span
+            className={`mt-1 flex size-5 flex-none items-center justify-center rounded-full text-[11px] text-white ${
+              past
+                ? "bg-emerald-600"
+                : r.final
+                  ? "border-[3px] border-emerald-600 bg-white"
+                  : "border-[3px] border-slate-300 bg-white"
+            }`}
+            aria-hidden="true"
+          >
+            {past ? "✓" : ""}
+          </span>
+          {i < rows.length - 1 && (
+            <span
+              className={`mt-1 w-0.5 flex-1 ${past ? "bg-emerald-600" : "bg-line"}`}
+            />
+          )}
         </span>
-        <span className="block text-base">{props.text}</span>
-      </span>
-    </li>
+        <span
+          className={`flex-1 pb-4 ${past || r.final ? "text-ink" : "text-slate-500"} ${r.final ? "font-semibold" : ""}`}
+        >
+          <span className="flex flex-wrap items-center gap-2">
+            <span className="text-sm font-semibold text-slate-500 tabular-nums">
+              {props.hhmm(r.minute)}
+            </span>
+            {r.truck && (
+              <TruckChip
+                n={truckNo(r.truck)}
+                colour={past ? "bg-blue-600" : "bg-slate-400"}
+              />
+            )}
+          </span>
+          <span className="mt-0.5 block text-base">{r.text}</span>
+        </span>
+      </li>
+    );
+  };
+  return (
+    <ol data-testid="next-steps">
+      {rows.slice(0, done).map(item)}
+      {done < rows.length && (
+        <li className="flex gap-3 pb-4" data-testid="feed-now">
+          <span className="flex w-5 flex-none justify-center">
+            <span className="relative mt-1.5 flex size-3">
+              <span className="absolute inline-flex size-full animate-ping rounded-full bg-blue-500 opacity-60" />
+              <span className="relative inline-flex size-3 rounded-full bg-blue-600" />
+            </span>
+          </span>
+          <span className="text-sm font-bold text-blue-700">
+            Now {props.hhmm(minute)}
+          </span>
+        </li>
+      )}
+      {rows.slice(done).map((r, i) => item(r, i + done))}
+    </ol>
   );
 }
 
 /**
- * Step 5: the outcome in one sentence, what happens next, and two ways on.
- * The receipt and the decision log are in the technical fold.
+ * Step 5: the approved plan, live. The clock keeps running, so the trucks
+ * move on the map and each step of the plan is ticked off as it happens,
+ * until the order is delivered. The receipt and the logs are in the
+ * technical fold.
  */
 export function Decisions(props: {
   run: RunView;
   live: NetworkSnapshot;
   impacts: OrderImpact[];
   minute: number;
-  onWatch: () => void;
-  onStartOver: () => void;
   busy: boolean;
+  /** Runs the clock at its fastest. */
+  onFastForward: () => void;
+  onPlay: () => void;
+  /** Another order is still at risk: go and fix it. */
+  onFixNext: (() => void) | null;
+  onStartOver: () => void;
+  map: ReactNode;
   log: ReactNode;
 }) {
-  const { run, live } = props;
+  const { run, live, minute } = props;
   const at = (m: number) => clockAt(m, run.clockStartLabel);
   const hhmm = (m: number) => at(m).replace(/ .*$/, "");
   const r = run.receipts[run.receipts.length - 1];
-  const customer = (orderId: string) => {
-    const id = live.orders.find((o) => o.id === orderId)?.customerId ?? "";
-    return live.locations.find((l) => l.id === id)?.name ?? id;
-  };
   const place = (id: string) =>
     live.locations.find((l) => l.id === id)?.name ?? id;
+  const customer = (orderId: string) =>
+    place(live.orders.find((o) => o.id === orderId)?.customerId ?? "");
+
   // Stock the plan set aside for the order, in plain words.
   const setAside = (r?.stock ?? [])
     .map((row) => ({
@@ -72,106 +148,229 @@ export function Decisions(props: {
             : setAside.length === 1
               ? `Send from ${place(setAside[0]!.warehouseId)} instead`
               : "Send from another warehouse";
-  const late = r ? Math.max(0, ...r.arrivals.map((a) => a.minutesLate)) : 0;
-  const first = r?.arrivals[0];
+
+  // The trips that carry out the plan: those delivering its orders first,
+  // then any load moved to storage.
+  const orderIds = r?.orderIds ?? props.impacts.map((i) => i.orderId);
+  const ids = new Set([
+    ...live.shipments
+      .filter((x) => x.orderId && orderIds.includes(x.orderId))
+      .map((x) => x.id),
+    ...(r?.shipmentIds ?? []),
+  ]);
+  const trips = [...ids]
+    .map((id) => journey(live, id))
+    .filter((j): j is Journey => j !== null)
+    .sort((a, b) => Number(b.delivers) - Number(a.delivers));
+  const since = r?.minute ?? 0;
+
+  const rows: FeedRow[] = [];
+  if (r) {
+    rows.push({
+      key: "approved",
+      minute: r.minute,
+      text:
+        `You approved: ${chosen}.` +
+        setAside
+          .map(
+            (x) => ` ${x.units} cartons set aside at ${place(x.warehouseId)}.`,
+          )
+          .join(""),
+      truck: null,
+      final: false,
+    });
+  }
+  for (const j of trips) {
+    j.steps.forEach((step, i) => {
+      // Steps already behind the truck when the plan was approved are history.
+      if (r && step.minute < since && i < j.steps.length - 1) return;
+      rows.push({
+        key: `${j.shipmentId}-${i}`,
+        minute: step.minute,
+        text: step.text,
+        truck: j.truck,
+        final: j.delivers && i === j.steps.length - 1,
+      });
+    });
+  }
+  rows.sort((a, b) => a.minute - b.minute || Number(a.final) - Number(b.final));
+
+  const mine = props.impacts.filter((i) => orderIds.includes(i.orderId));
+  const main = mine[0];
+  const eta = main ? main.revisedEta : 0;
+  const late = main ? main.minutesLate : 0;
+  const delivered = mine.length > 0 && mine.every((i) => i.delivered);
+  const allDelivered =
+    props.impacts.length > 0 && props.impacts.every((i) => i.delivered);
+  const start = Math.min(since, eta);
+  const progress =
+    delivered || eta <= start
+      ? 1
+      : Math.min(1, Math.max(0, (minute - start) / (eta - start)));
+  const lateText = late ? `${duration(late)} late` : "on time";
+  const clock = run.clock;
+  const tone = delivered ? (late ? "amber" : "green") : "blue";
+  const TONE = {
+    amber: ["border-amber-300 bg-amber-50", "text-amber-800", "bg-amber-500"],
+    green: [
+      "border-emerald-300 bg-emerald-50",
+      "text-emerald-800",
+      "bg-emerald-600",
+    ],
+    blue: ["border-blue-200 bg-blue-50", "text-blue-800", "bg-blue-600"],
+  }[tone];
 
   return (
-    <main className="mx-auto max-w-[900px] px-4 py-10 sm:px-8">
-      <div className="text-center">
-        <svg
-          width="76"
-          height="76"
-          viewBox="0 0 36 36"
-          className="mx-auto"
-          aria-hidden="true"
+    <>
+      <main className="mx-auto max-w-[1440px] px-4 pt-6 pb-10 sm:px-8">
+        <section
+          className={`rounded-2xl border p-6 ${TONE[0]}`}
+          data-testid="track-banner"
+          data-delivered={delivered}
         >
-          <circle cx="18" cy="18" r="18" fill={late ? "#d97706" : "#059669"} />
-          <path
-            d="M10 18.5l5.5 5.5L26 13"
-            stroke="#fff"
-            strokeWidth="3"
-            fill="none"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-        </svg>
-        <h1
-          className="font-display mt-4 text-3xl leading-tight font-bold tracking-tight sm:text-[42px]"
-          data-testid="latest-approval"
-        >
-          {r && first
-            ? `Done. ${customer(first.orderId)} gets its order at ${hhmm(first.eta)}, ${first.minutesLate ? `${duration(first.minutesLate)} late` : "on time"}.`
-            : props.impacts.every((i) => i.delivered)
-              ? "Done. Every delivery arrived."
-              : "No fix approved yet."}
-        </h1>
-        {r && (
-          <p className="mt-3 text-lg text-slate-600">
-            You chose: {chosen} · extra cost {money(r.totalPaise)}
-            {r.partial ? " + costs not priced yet" : ""}
+          <p
+            className={`flex items-center gap-2 text-xs font-bold tracking-wide uppercase ${TONE[1]}`}
+          >
+            {delivered ? (
+              "✓ Delivered"
+            ) : (
+              <>
+                <span className="relative flex size-2.5">
+                  <span className="absolute inline-flex size-full animate-ping rounded-full bg-blue-500 opacity-60" />
+                  <span className="relative inline-flex size-2.5 rounded-full bg-blue-600" />
+                </span>
+                {r ? "Plan approved · on its way" : "On its way"}
+              </>
+            )}
+          </p>
+          <h1
+            className="font-display mt-2 text-3xl leading-tight font-bold tracking-tight sm:text-[40px]"
+            data-testid="latest-approval"
+          >
+            {!main
+              ? allDelivered
+                ? "Every delivery arrived."
+                : "No fix approved yet."
+              : delivered
+                ? `${customer(main.orderId)} got its order at ${hhmm(eta)}, ${lateText}.`
+                : `${customer(main.orderId)} gets its order at ${hhmm(eta)}, ${lateText}.`}
+          </h1>
+          {r && (
+            <p className="mt-2 text-slate-600">
+              You chose <b className="text-ink">{chosen}</b> · extra cost{" "}
+              {money(r.totalPaise)}
+              {r.partial ? " + costs not priced yet" : ""}
+            </p>
+          )}
+          {main && (
+            <div className="mt-5" data-testid="track-progress">
+              <div className="h-3 overflow-hidden rounded-full bg-white/80">
+                <div
+                  className={`h-full rounded-full transition-[width] duration-700 ${TONE[2]}`}
+                  style={{ width: `${Math.round(progress * 100)}%` }}
+                />
+              </div>
+              <div className="mt-1.5 flex flex-wrap justify-between gap-x-4 text-sm text-slate-600">
+                <span>{r ? `Approved ${hhmm(r.minute)}` : hhmm(start)}</span>
+                <span className="font-semibold text-ink" data-testid="to-go">
+                  {delivered
+                    ? "Arrived"
+                    : `${duration(Math.max(0, eta - Math.floor(minute)))} to go`}
+                </span>
+                <span>
+                  Arrives {hhmm(eta)} · deadline {hhmm(main.deadlineMinute)}
+                </span>
+              </div>
+            </div>
+          )}
+        </section>
+
+        {props.onFixNext && (
+          <p
+            className="mt-4 rounded-2xl border border-rose-300 bg-rose-50 p-4 text-rose-800"
+            data-testid="still-at-risk"
+          >
+            Another delivery is still going to be late. Fix it next.
           </p>
         )}
-      </div>
 
-      {r && (
-        <section className="mt-8 rounded-2xl border border-line bg-white p-6">
-          <p className="mb-4 text-xs font-bold tracking-wide text-slate-500 uppercase">
-            What happens next
-          </p>
-          <ol data-testid="next-steps">
-            {setAside.map((x) => (
-              <Step
-                key={x.warehouseId}
-                when={`${hhmm(r.minute)} · done`}
-                text={`${x.units} cartons set aside at ${place(x.warehouseId)}`}
-                done
-              />
-            ))}
-            {r.arrivals.map((a) => (
-              <Step
-                key={a.orderId}
-                when={hhmm(a.eta)}
-                text={`${customer(a.orderId)} receives its order${a.minutesLate ? `, ${duration(a.minutesLate)} late` : ", on time"}`}
-                done={a.eta <= props.minute}
-              />
-            ))}
-            {r.onArrival.map((m) => (
-              <Step
-                key={`${m.warehouseId}-${m.to}`}
-                when="on arrival"
-                text={onArrivalText(live, r, m)}
-              />
-            ))}
-          </ol>
-        </section>
-      )}
-
-      <div className="mt-7 flex flex-wrap justify-center gap-3">
-        <button
-          type="button"
-          className={bigButton()}
-          onClick={props.onWatch}
-          data-testid="watch"
-        >
-          Watch it happen →
-        </button>
-        <button
-          type="button"
-          className="min-h-13 cursor-pointer rounded-2xl border border-slate-300 bg-white px-6 font-semibold disabled:opacity-50"
-          disabled={props.busy}
-          onClick={props.onStartOver}
-          data-testid="start-over"
-        >
-          Start over
-        </button>
-      </div>
-      {r && (
-        <p className="mt-5 text-center text-sm text-slate-500">
-          Saved with receipt {shortId(r.receiptId)} · safe to retry: it is never
-          applied twice
+        <div className="mt-5 grid gap-5 lg:grid-cols-[minmax(0,1fr)_420px]">
+          <div className="order-2 lg:order-1">{props.map}</div>
+          <section className="order-1 rounded-2xl border border-line bg-white p-5 lg:order-2">
+            <p className="mb-4 text-xs font-bold tracking-wide text-slate-500 uppercase">
+              {delivered ? "What happened" : "Live, step by step"}
+            </p>
+            <Feed rows={rows} minute={minute} hhmm={hhmm} />
+            {r && (
+              <p className="mt-2 text-sm text-slate-500">
+                Saved with receipt {shortId(r.receiptId)}. Safe to retry: it is
+                never applied twice.
+              </p>
+            )}
+          </section>
+        </div>
+        <TechDetails>{props.log}</TechDetails>
+      </main>
+      <ActionBar>
+        <p className="text-base" data-testid="track-status">
+          {delivered ? (
+            <b>Done. The order has arrived.</b>
+          ) : !clock.running ? (
+            <>
+              <b>The clock is paused.</b>{" "}
+              <span className="text-slate-600">Press play to watch it.</span>
+            </>
+          ) : (
+            <>
+              <b>Watching live</b>{" "}
+              <span className="text-slate-600">
+                · each second is {clock.speed} min of the day
+              </span>
+            </>
+          )}
         </p>
-      )}
-      <TechDetails>{props.log}</TechDetails>
-    </main>
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            className="min-h-13 cursor-pointer rounded-2xl border border-slate-300 bg-white px-5 font-semibold disabled:opacity-50"
+            disabled={props.busy}
+            onClick={props.onStartOver}
+            data-testid="start-over"
+          >
+            Start over
+          </button>
+          {props.onFixNext ? (
+            <button
+              type="button"
+              className={bigButton("red")}
+              onClick={props.onFixNext}
+              data-testid="fix-next"
+            >
+              Fix the next delivery →
+            </button>
+          ) : delivered ? null : !clock.running ? (
+            <button
+              type="button"
+              className={bigButton()}
+              disabled={props.busy}
+              onClick={props.onPlay}
+              data-testid="play"
+            >
+              ▶ Play
+            </button>
+          ) : (
+            <button
+              type="button"
+              className={bigButton()}
+              disabled={props.busy || clock.speed >= 60}
+              onClick={props.onFastForward}
+              data-testid="fast-forward"
+            >
+              {clock.speed >= 60 ? "Fast-forwarding…" : "Fast-forward ⏩"}
+            </button>
+          )}
+        </div>
+      </ActionBar>
+    </>
   );
 }

@@ -218,3 +218,110 @@ export function truckDetails(
     capacityLitres: v.capacityLitres,
   };
 }
+
+/** One moment of a truck's trip, in plain words. */
+export interface JourneyStep {
+  minute: number;
+  text: string;
+}
+
+export interface Journey {
+  shipmentId: string;
+  vehicleId: string;
+  truck: string;
+  /** "Kanpur DC → Lucknow city hospital" */
+  route: string;
+  /** Does this trip deliver an order (rather than move a load to storage)? */
+  delivers: boolean;
+  orderId: string | null;
+  departMinute: number;
+  arriveMinute: number;
+  steps: JourneyStep[];
+}
+
+/**
+ * A shipment's trip as timed steps: leaving, waiting for a closed road,
+ * driving slowly through fog, passing named places and arriving. Times come
+ * from the engine's timeline under the run's disruptions, so they match the
+ * map and the arrival the approval promised.
+ */
+export function journey(
+  s: NetworkSnapshot,
+  shipmentId: string,
+): Journey | null {
+  const x = s.shipments.find((sh) => sh.id === shipmentId);
+  if (!x) return null;
+  let t;
+  try {
+    t = routeTimeline(s, x);
+  } catch {
+    return null;
+  }
+  const name = (id: string) =>
+    s.locations.find((l) => l.id === id)?.name ??
+    s.roads.junctions.find((j) => j.id === id)?.name ??
+    id;
+  const isPlace = (id: string) => s.locations.some((l) => l.id === id);
+  const truck = s.vehicles.find((v) => v.id === x.vehicleId)?.name ?? "Truck";
+  const origin = t.legs[0]?.fromNode ?? x.originId;
+  const steps: JourneyStep[] = [
+    { minute: t.departMinute, text: `Leaves ${name(origin)}` },
+  ];
+  for (const h of t.holds) {
+    steps.push({
+      minute: h.startMinute,
+      text: `Stops at ${name(h.nodeId)}: the road ahead is closed by fog`,
+    });
+    steps.push({
+      minute: h.endMinute,
+      text: `The road opens. Drives on from ${name(h.nodeId)}`,
+    });
+  }
+  // Fog that slows the trip: the first stretch driven while it is on.
+  for (const d of s.disruptions) {
+    if (d.effect.type !== "slowdown" || !t.disruptionIds.includes(d.id)) {
+      continue;
+    }
+    const leg = t.legs.find(
+      (l) =>
+        d.edgeIds.includes(l.edge.id) &&
+        l.endMinute > d.startMinute &&
+        l.startMinute < d.endMinute,
+    );
+    if (leg) {
+      steps.push({
+        minute: Math.max(leg.startMinute, d.startMinute),
+        text: `Slows down in thick fog after ${name(leg.fromNode)} (${d.effect.speedPercent}% speed)`,
+      });
+    }
+  }
+  // Places and named towns on the way ("Moradabad, NH9" reads as Moradabad).
+  for (const l of t.legs.slice(0, -1)) {
+    if (t.holds.some((h) => h.nodeId === l.toNode)) continue;
+    const town = isPlace(l.toNode)
+      ? name(l.toNode)
+      : s.roads.junctions.find((j) => j.id === l.toNode)?.name.split(",")[0];
+    if (town) steps.push({ minute: l.endMinute, text: `Passes ${town}` });
+  }
+  const sku = s.skus.find((k) => k.id === x.skuId)?.name ?? "";
+  const item = sku.split(/[,(]/)[0]!.trim().toLowerCase() || "cartons";
+  steps.push({
+    minute: t.arriveMinute,
+    text:
+      x.receiveAs === "stored"
+        ? `Drops its ${x.quantity} ${item} at ${name(x.destinationId)}, where they are stored`
+        : `Delivers ${x.quantity} ${item} to ${name(x.destinationId)}`,
+  });
+  steps.sort((a, b) => a.minute - b.minute);
+  return {
+    shipmentId: x.id,
+    vehicleId: x.vehicleId,
+    truck,
+    route: `${name(origin)} → ${name(x.destinationId)}`,
+    delivers: Boolean(x.orderId) && x.receiveAs !== "stored",
+    orderId: x.orderId ?? null,
+    departMinute: t.departMinute,
+    arriveMinute: t.arriveMinute,
+    steps,
+  };
+}

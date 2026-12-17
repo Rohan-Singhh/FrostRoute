@@ -8,6 +8,7 @@ import {
 import { loadFixture } from "../../apps/api/src/fixtures";
 import { clockAt } from "../../apps/web/src/format";
 import {
+  journey,
   placeDetails,
   truckDetails,
   truckRole,
@@ -126,5 +127,52 @@ describe("truck details", () => {
     const t = truckDetails(fogged, orderImpacts(fogged), "TRK-1", 300, at)!;
     expect(t.state).toBe("stuck at Agra warehouse");
     expect(t.note).toMatch(/^Waiting for the road to open at 11:00/);
+  });
+});
+
+describe("journey", () => {
+  const delivery = (s: NetworkSnapshot) =>
+    s.shipments.find((x) => x.vehicleId === "TRK-1" && x.orderId)!;
+
+  it("lists a trip's steps in time order, ending at the delivery", () => {
+    const s = corridor();
+    const j = journey(s, delivery(s).id)!;
+    expect(j.truck).toBe("Truck 1");
+    expect(j.delivers).toBe(true);
+    expect(j.steps[0]!.text).toBe("Leaves Delhi DC");
+    expect(j.steps.at(-1)!.text).toBe(
+      "Delivers 100 thermal blankets to Lucknow city hospital",
+    );
+    // The delivery step is the order's arrival as the engine reports it.
+    const impact = orderImpacts(s).find((i) => i.orderId === j.orderId)!;
+    expect(j.steps.at(-1)!.minute).toBe(impact.revisedEta);
+    const minutes = j.steps.map((x) => x.minute);
+    expect(minutes).toEqual([...minutes].sort((a, b) => a - b));
+  });
+
+  it("shows the stop for a closed road and when it reopens", () => {
+    const s = withFog(corridor(), "FOG-AGE", 0, 360);
+    const j = journey(s, delivery(s).id)!;
+    const stop = j.steps.find((x) => x.text.startsWith("Stops at"))!;
+    expect(stop.text).toBe(
+      "Stops at Agra warehouse: the road ahead is closed by fog",
+    );
+    expect(j.steps.find((x) => x.text.startsWith("The road opens"))).toEqual({
+      minute: 360,
+      text: "The road opens. Drives on from Agra warehouse",
+    });
+    const impact = orderImpacts(s).find((i) => i.orderId === j.orderId)!;
+    expect(j.arriveMinute).toBe(impact.revisedEta);
+  });
+
+  it("notes the fog that slows a trip down", () => {
+    const s = withFog(corridor(), "FOG-AGE", 0, 360);
+    s.disruptions[0]!.effect = { type: "slowdown", speedPercent: 40 };
+    const j = journey(s, delivery(s).id)!;
+    expect(
+      j.steps.some((x) =>
+        /^Slows down in thick fog after .+ \(40% speed\)$/.test(x.text),
+      ),
+    ).toBe(true);
   });
 });

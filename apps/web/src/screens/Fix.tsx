@@ -173,6 +173,8 @@ export function Fix(props: {
   onApprove: (optionId: string, accepted: string[]) => void;
   onCompetingOrder: (take: CompetingTake) => void;
   onBack: () => void;
+  /** The clock is stopped while the visitor chooses. */
+  paused?: boolean;
   map: ReactNode;
   tech: (option: RecoveryOption | null) => ReactNode;
 }) {
@@ -273,6 +275,15 @@ export function Fix(props: {
                 {customer} needs {order.quantity} cartons by{" "}
                 <b className="text-ink">{hhmm(order.deadlineMinute)}</b>. Tap an
                 option to see it on the map.
+              </p>
+            )}
+            {c && props.paused && (
+              <p
+                className="-mt-2 flex items-center gap-2 text-sm text-slate-500"
+                data-testid="clock-paused"
+              >
+                <span aria-hidden="true">⏸</span> The clock is paused while you
+                choose. It runs again when you approve.
               </p>
             )}
             {p && p.orders.length > 1 && (

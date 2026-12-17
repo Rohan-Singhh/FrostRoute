@@ -125,7 +125,7 @@ export const STEPS = [
   "Choose the fog",
   "See the situation",
   "Choose a fix",
-  "Done",
+  "Track delivery",
 ] as const;
 
 /** The bar on every screen: the name, where you are in the five steps, and the clock. */

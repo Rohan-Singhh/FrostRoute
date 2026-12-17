@@ -8,6 +8,33 @@ import type { OrderImpact } from "../../../packages/engine/src/index";
 
 export type Tone = "ok" | "warn" | "bad";
 
+/**
+ * Was this lateness approved? An approval that accepted a late arrival
+ * settles the order, until more fog makes it later than approved.
+ */
+export function approvedLate(
+  receipts: readonly {
+    arrivals: readonly { orderId: string; eta: number }[];
+  }[],
+  impact: OrderImpact,
+): boolean {
+  return receipts.some((r) =>
+    r.arrivals.some(
+      (a) => a.orderId === impact.orderId && impact.revisedEta <= a.eta,
+    ),
+  );
+}
+
+/** Orders that will miss their deadline and nobody has approved that. */
+export function ordersAtRisk(
+  receipts: Parameters<typeof approvedLate>[0],
+  impacts: readonly OrderImpact[],
+): OrderImpact[] {
+  return impacts.filter(
+    (i) => i.status === "threatened" && !approvedLate(receipts, i),
+  );
+}
+
 export interface OrderLine {
   orderId: string;
   /** "100 units of thermal blankets for Lucknow city hospital" */

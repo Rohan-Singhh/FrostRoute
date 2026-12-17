@@ -39,7 +39,7 @@ import {
 } from "./panels/PlanCompare";
 import { DecisionLog, type RefusedAttempt } from "./panels/DecisionLog";
 import { clockAt } from "./format";
-import { orderLines } from "./story";
+import { orderLines, ordersAtRisk } from "./story";
 import { RunControls, type Command } from "./RunControls";
 import { sync, useLiveState, useWholeMinute, type Synced } from "./live";
 import { go, useRoute, type Route } from "./router";
@@ -121,7 +121,11 @@ function RunWorkspace(props: {
   notice?: string;
   busy: boolean;
   onCommand: (c: Command) => void;
-  onStartDay: (fog: FogRequest | null) => Promise<boolean>;
+  onStartDay: (fog: FogRequest[]) => Promise<boolean>;
+  /** Stops the clock if it runs, and says whether it did. */
+  onPause: () => Promise<boolean>;
+  /** Starts the clock if it is stopped. */
+  onResume: () => Promise<boolean>;
   onFog: (request: FogRequest) => Promise<boolean>;
   onPlans: (penalties: PenaltyOverride[]) => Promise<PlansResult | null>;
   onApprove: (
@@ -152,9 +156,22 @@ function RunWorkspace(props: {
   const at = (m: number) => clockAt(m, run.clockStartLabel);
   const lines = orderLines(live.snapshot, live.impacts);
   const what = (id: string) => lines.find((l) => l.orderId === id)?.what ?? id;
-  const atRisk = live.impacts
-    .filter((i) => i.status === "threatened")
-    .map((i) => i.orderId);
+  const atRisk = ordersAtRisk(run.receipts, live.impacts).map((i) => i.orderId);
+  // The clock stops while a fix is chosen, so the plans on screen stay true
+  // while they are read; it runs again once one is approved, or on Back.
+  const pausedForFix = useRef(false);
+  async function openFix() {
+    go("plans");
+    if (await props.onPause()) pausedForFix.current = true;
+    await compare([]);
+  }
+  function leaveFix() {
+    go("live");
+    if (pausedForFix.current) {
+      pausedForFix.current = false;
+      void props.onResume();
+    }
+  }
 
   /** Shows a proposal opened on its first plan to show, so the map previews it. */
   function show(proposal: PlanProposal, orderId?: string) {
@@ -197,6 +214,9 @@ function RunWorkspace(props: {
         refused: null,
       });
       go("decisions");
+      pausedForFix.current = false;
+      // Step 5 watches the plan happen, so the clock runs again.
+      void props.onResume();
     } else if (result?.kind === "refused") {
       const r = result.refusal;
       const attempt: RefusedAttempt = {
@@ -368,10 +388,7 @@ function RunWorkspace(props: {
           minute={minute}
           busy={props.busy}
           plansBusy={plans.busy}
-          onOpenPlans={() => {
-            go("plans");
-            void compare([]);
-          }}
+          onOpenPlans={() => void openFix()}
           onSpeedUp={() => props.onCommand({ action: "speed", speed: 60 })}
           onAddFog={() => go("scenario")}
           onDone={() => go("decisions")}
@@ -415,7 +432,8 @@ function RunWorkspace(props: {
           runBusy={props.busy}
           onApprove={(optionId, accepted) => void approve(optionId, accepted)}
           onCompetingOrder={(take) => void props.onCompetingOrder(take)}
-          onBack={() => go("live")}
+          onBack={leaveFix}
+          paused={!run.clock.running}
           map={map("h-[420px] sm:h-[600px]", true)}
           tech={(option) => {
             const take = conflictFor(option);
@@ -506,8 +524,13 @@ function RunWorkspace(props: {
           impacts={live.impacts}
           minute={minute}
           busy={props.busy}
-          onWatch={() => go("live")}
           onStartOver={props.onNewRun}
+          onPlay={() => void props.onResume()}
+          onFastForward={() => {
+            props.onCommand({ action: "speed", speed: 60 });
+          }}
+          onFixNext={atRisk.length ? () => void openFix() : null}
+          map={map("h-[380px] sm:h-[560px]", false)}
           log={
             <>
               {log}
@@ -611,8 +634,10 @@ export default function App() {
     );
 
   /** The scenario screen's button: the fog first, then the clock, then the live view. */
-  async function startDay(fog: FogRequest | null): Promise<boolean> {
-    if (fog && !(await addFog(fog))) return false;
+  async function startDay(fog: FogRequest[]): Promise<boolean> {
+    // One at a time: each change carries the version the one before produced.
+    // A retry resends the same event IDs, which the API treats as done.
+    for (const f of fog) if (!(await addFog(f))) return false;
     const now = latest.current;
     if (now.kind === "ready" && !now.synced.run.clock.running) {
       if (!(await command({ action: "play" }))) return false;
@@ -714,6 +739,20 @@ export default function App() {
         busy={busy}
         onCommand={(c) => void command(c)}
         onStartDay={startDay}
+        onPause={async () => {
+          const now = latest.current;
+          if (now.kind !== "ready" || !now.synced.run.clock.running) {
+            return false;
+          }
+          return command({ action: "pause" });
+        }}
+        onResume={async () => {
+          const now = latest.current;
+          if (now.kind !== "ready" || now.synced.run.clock.running) {
+            return true;
+          }
+          return command({ action: "play" });
+        }}
         onFog={addFog}
         onPlans={plans}
         onApprove={approve}
