@@ -54,7 +54,15 @@ export const ApiErrorSchema = z
   .object({
     error: z
       .object({
-        code: z.enum(["not-found", "method-not-allowed", "internal"]),
+        code: z.enum([
+          "bad-request",
+          "unauthorized",
+          "forbidden",
+          "not-found",
+          "method-not-allowed",
+          "run-limit",
+          "internal",
+        ]),
         message: z.string(),
       })
       .strict(),
@@ -62,3 +70,6 @@ export const ApiErrorSchema = z
   })
   .strict();
 export type ApiError = z.infer<typeof ApiErrorSchema>;
+
+// .ts extension so the Node-run scripts can import this file directly.
+export * from "./schema.ts";

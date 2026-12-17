@@ -1,6 +1,12 @@
 import {
+  ApiErrorSchema,
+  CreatedRunSchema,
   HealthSchema,
+  RUN_TOKEN_HEADER,
+  RunViewSchema,
+  type CreatedRun,
   type Health,
+  type RunView,
 } from "../../../packages/contracts/src/index";
 
 /** Empty means same origin, which the Vite dev server answers locally. */
@@ -30,4 +36,76 @@ export async function fetchHealth(signal: AbortSignal): Promise<HealthResult> {
     return { kind: "unreachable", detail: "Unexpected response" };
   }
   return { kind: "health", health: parsed.data };
+}
+
+export type RunResult =
+  | { kind: "run"; run: RunView }
+  /** Unknown, expired, or this token does not open it: start a new run. */
+  | { kind: "gone"; detail: string }
+  | { kind: "error"; detail: string };
+
+async function readError(response: Response): Promise<string> {
+  const body: unknown = await response.json().catch(() => null);
+  const parsed = ApiErrorSchema.safeParse(body);
+  return parsed.success ? parsed.data.error.message : `HTTP ${response.status}`;
+}
+
+/** POST /runs. The token in the result is shown once and must be kept by the caller. */
+export async function createRun(
+  fixture: string,
+): Promise<
+  { kind: "created"; created: CreatedRun } | { kind: "error"; detail: string }
+> {
+  try {
+    const response = await fetch(`${apiBase}/runs`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ fixture }),
+    });
+    if (response.status !== 201) {
+      return { kind: "error", detail: await readError(response) };
+    }
+    const parsed = CreatedRunSchema.safeParse(await response.json());
+    return parsed.success
+      ? { kind: "created", created: parsed.data }
+      : { kind: "error", detail: "Unexpected response" };
+  } catch (error) {
+    return {
+      kind: "error",
+      detail: error instanceof Error ? error.message : "Network error",
+    };
+  }
+}
+
+/** GET /runs/{id} with the run token. */
+export async function getRun(
+  runId: string,
+  token: string,
+  signal: AbortSignal,
+): Promise<RunResult> {
+  try {
+    const response = await fetch(
+      `${apiBase}/runs/${encodeURIComponent(runId)}`,
+      {
+        headers: { [RUN_TOKEN_HEADER]: token },
+        cache: "no-store",
+        signal,
+      },
+    );
+    if (response.status === 403 || response.status === 404) {
+      return { kind: "gone", detail: await readError(response) };
+    }
+    if (response.status !== 200) {
+      return { kind: "error", detail: await readError(response) };
+    }
+    const parsed = RunViewSchema.safeParse(await response.json());
+    return parsed.success
+      ? { kind: "run", run: parsed.data }
+      : { kind: "error", detail: "Unexpected response" };
+  } catch (error) {
+    return {
+      kind: "error",
+      detail: error instanceof Error ? error.message : "Network error",
+    };
+  }
 }

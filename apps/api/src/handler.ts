@@ -28,10 +28,17 @@ export async function handler(
   // The Lambda request ID appears on every log line, so the browser can quote it.
   const requestId = context.awsRequestId;
   try {
+    const body =
+      event.body && event.isBase64Encoded
+        ? Buffer.from(event.body, "base64").toString("utf8")
+        : event.body;
     return await getApi().handle({
       method: event.requestContext.http.method,
       path: event.rawPath,
       requestId,
+      // HTTP API payload v2 already lower-cases header names.
+      headers: event.headers ?? {},
+      body,
     });
   } catch (err) {
     console.error({

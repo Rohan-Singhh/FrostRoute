@@ -1,2 +1,2 @@
-// This package will hold the deterministic simulation and recovery logic.
-export {};
+// Deterministic simulation and recovery logic. No React, AWS, HTTP or system clock.
+export * from "./state";

@@ -1,6 +1,6 @@
 # FrostRoute
 
-Winter freight recovery, built in TypeScript. This checkpoint proves the full AWS path: an Amplify-hosted page calls API Gateway, a Lambda reads DynamoDB, and the page shows the result. The network simulator comes next.
+Winter freight recovery, built in TypeScript. Each visitor starts an isolated **demo run**: a private copy of a synthetic logistics network (warehouses, trucks, stock, orders and shipments) stored in DynamoDB and opened with a per-run token. Disruptions and recovery planning come next.
 
 ## Run locally
 
@@ -12,20 +12,20 @@ npm run check
 npm run dev
 ```
 
-Open the address Vite prints. **Connected** with storage `memory` means the local API answered. No AWS access is needed locally: the dev server runs the same API code against in-memory storage.
+Open the address Vite prints and choose **Start a run**. The chip reads **API connected · memory** when the local API answered. No AWS access is needed locally: the dev server runs the same API code against in-memory storage, so local runs disappear when the dev server restarts.
 
 ## Commands
 
-| Command                  | What it does                                                                                          |
-| ------------------------ | ----------------------------------------------------------------------------------------------------- |
-| `npm run check`          | Type checking, lint, unit tests and both builds. CI runs this on every push.                          |
-| `npm run dev`            | Local site and API on http://localhost:5173                                                           |
-| `npm run build`          | Lambda bundle to `apps/api/dist/lambda/` and site to `apps/web/dist/`                                 |
-| `npm run deploy`         | Builds the Lambda and deploys the AWS stack (asks before changing anything)                           |
-| `npm run seed`           | Writes the version record `/health` reads. `node scripts/seed.ts --remove` deletes it.                |
-| `npm run smoke`          | Checks the deployed API, including CORS. `node scripts/smoke.ts --expect unavailable` before seeding. |
-| `npm run infra:validate` | Lints `infra/template.yaml` with SAM                                                                  |
-| `npm run format`         | Formats source, tests and scripts                                                                     |
+| Command                  | What it does                                                                                                                        |
+| ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `npm run check`          | Type checking, lint, unit tests and both builds. CI runs this on every push.                                                        |
+| `npm run dev`            | Local site and API on http://localhost:5173                                                                                         |
+| `npm run build`          | Lambda bundle to `apps/api/dist/lambda/` and site to `apps/web/dist/`                                                               |
+| `npm run deploy`         | Builds the Lambda and deploys the AWS stack (asks before changing anything)                                                         |
+| `npm run seed`           | Writes the version record `/health` reads. `node scripts/seed.ts --remove` deletes it.                                              |
+| `npm run smoke`          | Checks the deployed API: health, CORS, and creating and opening a run. `node scripts/smoke.ts --expect unavailable` before seeding. |
+| `npm run infra:validate` | Lints `infra/template.yaml` with SAM                                                                                                |
+| `npm run format`         | Formats source, tests and scripts                                                                                                   |
 
 ## Deploy to AWS
 
@@ -44,14 +44,14 @@ Commands that take flags are run with `node scripts/<name>.ts --flag value`. Win
    npm run seed
    npm run smoke
    ```
-3. **Host the site.** Put the API URL from step 1 in `apps/web/.env.production` and push. In the Amplify console choose _Deploy from Git → GitHub_, pick this repository and `main`, root directory `./`, install `npm ci`, build `npm run build`, output directory `apps/web/dist`.
-4. **Allow the hosted origin in CORS** using the Amplify domain, e.g. `https://main.d1234abcd.amplifyapp.com`:
+3. **Host the site.** Put the API URL from step 1 in `apps/web/.env.production` and push. In the Amplify console choose _Deploy from Git → GitHub_, pick this repository and `main`, and set the build in the console: install `npm ci`, build `npm run build`, output directory `apps/web/dist`. The repository has no `amplify.yml`; the console settings are the source of truth.
+4. **Allow the hosted origin in CORS** using the Amplify domain, e.g. `https://frostroute.amplify.app`:
    ```sh
-   node scripts/deploy.ts --web-origin https://main.d1234abcd.amplifyapp.com
+   node scripts/deploy.ts --web-origin https://frostroute.amplify.app
    npm run smoke
    ```
    Later deploys reuse the saved origin and email, so plain `npm run deploy` is enough.
-5. **Trace a request.** Open the Amplify URL in an incognito window and note the **Request ID**. Every Lambda log line for that request carries the same `requestId`:
+5. **Trace a request.** Every response carries an `x-request-id` header, and every Lambda log line for that request carries the same `requestId`:
    ```sh
    aws logs tail <LogGroupName from deploy> --since 15m
    ```
@@ -67,5 +67,12 @@ Then delete the Amplify app in the console. The table and logs are removed with 
 ## Configuration
 
 `VITE_API_URL` is the API the site calls. Production builds read it from `apps/web/.env.production`, which holds the deployed API URL; it is public, not a secret, and keeping it in the repository makes every build reach the API regardless of hosting settings. A `VITE_API_URL` set in the build environment overrides it. `npm run dev` ignores that file and uses the local API; to call AWS while developing, set `VITE_API_URL` in `apps/web/.env.local` (CORS allows `http://localhost:5173`). Never put credentials in `VITE_` variables: they are bundled into public JavaScript.
+
+## Demo runs
+
+- `POST /runs` with `{ "fixture": "winter-corridor" }` returns `201` with a `token` and the run. The token is shown once; the browser keeps it in `localStorage`, so a refresh reopens the same run and another browser gets its own.
+- `GET /runs/{id}` needs the token in the `x-run-token` header: missing is `401`, wrong is `403`, unknown or expired is `404`.
+- Runs expire after 24 hours. The API creates at most 200 runs per UTC day (`429 run-limit` after that) to keep a public demo inside its budget.
+- The network is synthetic and labelled so in the page. Fixtures live in `data/` and are chosen from an allowlist; the request never names a file path.
 
 See [architecture](docs/ARCHITECTURE.md).

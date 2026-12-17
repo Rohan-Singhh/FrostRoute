@@ -1,11 +1,24 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
-import { DynamoDBDocumentClient, GetCommand } from "@aws-sdk/lib-dynamodb";
+import {
+  DynamoDBDocumentClient,
+  GetCommand,
+  QueryCommand,
+  TransactWriteCommand,
+} from "@aws-sdk/lib-dynamodb";
 import {
   DynamoRunRepo,
   InvalidRecordError,
+  RunLimitError,
   VERSION_KEY,
 } from "../../apps/api/src/storage/runRepo";
+import {
+  itemsToRun,
+  runToItems,
+  CorruptRunError,
+  type StoredRun,
+} from "../../apps/api/src/storage/runItems";
+import { loadFixture } from "../../apps/api/src/fixtures";
 import { handler } from "../../apps/api/src/handler";
 
 function repoReturning(item: Record<string, unknown> | undefined) {
@@ -73,5 +86,160 @@ describe("Lambda handler", () => {
       requestId: "lambda-req-1",
     });
     errors.mockRestore();
+  });
+});
+
+function sampleRun(): StoredRun {
+  return {
+    meta: {
+      runId: "3f1c2a9e-8b7d-4c6e-9a5b-1d2e3f4a5b6c",
+      fixtureId: "winter-corridor",
+      title: "t",
+      provenance: "p",
+      clockStartLabel: "05:00 IST",
+      createdAt: "2026-12-18T00:00:00.000Z",
+      expiresAt: 1797552000,
+      tokenHash: "a".repeat(64),
+      stateVersion: 1,
+    },
+    snapshot: structuredClone(loadFixture("winter-corridor")!.snapshot),
+  };
+}
+
+function bareClient() {
+  return DynamoDBDocumentClient.from(
+    new DynamoDBClient({
+      region: "ap-southeast-2",
+      credentials: { accessKeyId: "test", secretAccessKey: "test" },
+    }),
+  );
+}
+
+const quota = { day: "2026-12-18", max: 200, counterExpiresAt: 1797638400 };
+
+describe("run items", () => {
+  it("round-trips a run through its partition items", () => {
+    const run = sampleRun();
+    const items = runToItems(run);
+    expect(items.map((i) => i.SK)).toEqual([
+      "META",
+      "VEHICLE#TRK-1",
+      "VEHICLE#TRK-2",
+      "VEHICLE#TRK-3",
+      "STOCK#WH-A#SKU-BLANKET",
+      "STOCK#WH-B#SKU-BLANKET",
+      "STOCK#WH-D#SKU-BLANKET",
+      "ORDER#ORD-1",
+      "ORDER#ORD-2",
+      "SHIPMENT#SHP-1",
+      "SHIPMENT#SHP-2",
+    ]);
+    expect(new Set(items.map((i) => i.PK))).toEqual(
+      new Set([`RUN#${run.meta.runId}`]),
+    );
+    expect(items.every((i) => i.expiresAt === run.meta.expiresAt)).toBe(true);
+    // DynamoDB returns items in sort-key order, not insertion order.
+    const shuffled = [...items].reverse();
+    expect(itemsToRun(run.meta.runId, shuffled)).toEqual(run);
+  });
+
+  it("returns null without a META item and rejects corrupt entities", () => {
+    const run = sampleRun();
+    const items = runToItems(run);
+    expect(itemsToRun(run.meta.runId, items.slice(1))).toBeNull();
+    const broken = items.map((i) =>
+      i.SK === "ORDER#ORD-1" ? { ...i, data: { id: "ORD-1" } } : i,
+    );
+    expect(() => itemsToRun(run.meta.runId, broken)).toThrow(CorruptRunError);
+  });
+});
+
+describe("DynamoRunRepo runs", () => {
+  it("writes the run and the quota counter in one transaction", async () => {
+    const client = bareClient();
+    const send = vi
+      .spyOn(client, "send")
+      .mockImplementation(async () => ({ $metadata: {} }));
+    await new DynamoRunRepo(client, "tbl").createRun(sampleRun(), quota);
+    expect(send).toHaveBeenCalledTimes(1);
+    const input = (send.mock.calls[0]![0] as TransactWriteCommand).input;
+    const ops = input.TransactItems!;
+    expect(ops).toHaveLength(12);
+    expect(ops[0]!.Update).toMatchObject({
+      Key: { PK: "SYSTEM", SK: "RUNS#2026-12-18" },
+      ConditionExpression: "attribute_not_exists(#count) OR #count < :max",
+    });
+    expect(
+      ops
+        .slice(1)
+        .every(
+          (op) => op.Put?.ConditionExpression === "attribute_not_exists(PK)",
+        ),
+    ).toBe(true);
+  });
+
+  it("maps a failed quota condition to RunLimitError", async () => {
+    const client = bareClient();
+    vi.spyOn(client, "send").mockImplementation(async () => {
+      throw Object.assign(new Error("TransactionCanceledException"), {
+        CancellationReasons: [
+          { Code: "ConditionalCheckFailed" },
+          { Code: "None" },
+        ],
+      });
+    });
+    await expect(
+      new DynamoRunRepo(client, "tbl").createRun(sampleRun(), quota),
+    ).rejects.toBeInstanceOf(RunLimitError);
+  });
+
+  it("rethrows other transaction failures", async () => {
+    const client = bareClient();
+    vi.spyOn(client, "send").mockImplementation(async () => {
+      throw Object.assign(new Error("TransactionCanceledException"), {
+        CancellationReasons: [
+          { Code: "None" },
+          { Code: "ConditionalCheckFailed" },
+        ],
+      });
+    });
+    await expect(
+      new DynamoRunRepo(client, "tbl").createRun(sampleRun(), quota),
+    ).rejects.not.toBeInstanceOf(RunLimitError);
+  });
+
+  it("reads every page of the run's partition with consistent reads", async () => {
+    const run = sampleRun();
+    const items = runToItems(run);
+    const client = bareClient();
+    const send = vi
+      .spyOn(client, "send")
+      .mockImplementationOnce(async () => ({
+        Items: items.slice(0, 5),
+        LastEvaluatedKey: { PK: items[4]!.PK, SK: items[4]!.SK },
+        $metadata: {},
+      }))
+      .mockImplementationOnce(async () => ({
+        Items: items.slice(5),
+        $metadata: {},
+      }));
+    const loaded = await new DynamoRunRepo(client, "tbl").getRun(
+      run.meta.runId,
+    );
+    expect(loaded).toEqual(run);
+    expect(send).toHaveBeenCalledTimes(2);
+    const first = (send.mock.calls[0]![0] as QueryCommand).input;
+    expect(first).toMatchObject({
+      TableName: "tbl",
+      KeyConditionExpression: "PK = :pk",
+      ExpressionAttributeValues: { ":pk": `RUN#${run.meta.runId}` },
+      ConsistentRead: true,
+    });
+    expect(
+      (send.mock.calls[1]![0] as QueryCommand).input.ExclusiveStartKey,
+    ).toEqual({
+      PK: items[4]!.PK,
+      SK: items[4]!.SK,
+    });
   });
 });

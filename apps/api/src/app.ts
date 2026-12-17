@@ -3,6 +3,12 @@ import {
   type ApiError,
 } from "../../../packages/contracts/src/index";
 import { getHealth } from "./routes/health";
+import {
+  DEFAULT_RUNS_PER_DAY,
+  createRun,
+  getRun,
+  type RunDeps,
+} from "./routes/runs";
 import type { RunRepo } from "./storage/runRepo";
 
 /** Transport-neutral request, built by the Lambda handler or the Vite dev adapter. */
@@ -10,6 +16,9 @@ export interface ApiRequest {
   method: string;
   path: string;
   requestId: string;
+  /** Lower-case header names. */
+  headers: Record<string, string | undefined>;
+  body?: string;
 }
 
 export interface ApiResponse {
@@ -29,22 +38,58 @@ export interface Logger {
   error(entry: Record<string, unknown>): void;
 }
 
-type Route = (request: ApiRequest) => Promise<RouteResult>;
+type ErrorCode = ApiError["error"]["code"];
+type Handler = (
+  req: ApiRequest,
+  params: string[],
+  error: (status: number, code: ErrorCode, message: string) => RouteResult,
+) => Promise<RouteResult>;
 
-/** Paths the API owns. The Vite dev adapter forwards only these. */
-export const API_PATHS = ["/health"] as const;
+/** True for paths the API owns. The Vite dev adapter forwards only these. */
+export function isApiPath(path: string): boolean {
+  return path === "/health" || path === "/runs" || path.startsWith("/runs/");
+}
 
-export function createApi(deps: { repo: RunRepo; logger?: Logger }) {
+export function createApi(deps: {
+  repo: RunRepo;
+  logger?: Logger;
+  now?: () => Date;
+  runsPerDay?: number;
+  newRunId?: () => string;
+  newToken?: () => string;
+}) {
   const logger = deps.logger ?? console;
-  const routes: Record<string, Partial<Record<string, Route>>> = {
-    "/health": { GET: (req) => getHealth(deps.repo, req.requestId, logger) },
+  const runDeps: RunDeps = {
+    repo: deps.repo,
+    logger,
+    now: deps.now ?? (() => new Date()),
+    runsPerDay: deps.runsPerDay ?? DEFAULT_RUNS_PER_DAY,
+    newRunId: deps.newRunId,
+    newToken: deps.newToken,
   };
 
-  const error = (
-    statusCode: number,
-    code: ApiError["error"]["code"],
-    message: string,
+  const routes: { pattern: RegExp; methods: Record<string, Handler> }[] = [
+    {
+      pattern: /^\/health$/,
+      methods: { GET: (req) => getHealth(deps.repo, req.requestId, logger) },
+    },
+    {
+      pattern: /^\/runs$/,
+      methods: { POST: (req, _p, error) => createRun(runDeps, req, error) },
+    },
+    {
+      pattern: /^\/runs\/([^/]+)$/,
+      methods: {
+        GET: (req, [runId], error) => getRun(runDeps, req, runId ?? "", error),
+      },
+    },
+  ];
+
+  const errorResult = (
     requestId: string,
+    statusCode: number,
+    code: ErrorCode,
+    message: string,
     headers?: Record<string, string>,
   ): RouteResult => ({
     statusCode,
@@ -53,24 +98,25 @@ export function createApi(deps: { repo: RunRepo; logger?: Logger }) {
   });
 
   async function route(request: ApiRequest): Promise<RouteResult> {
-    const methods = routes[request.path];
-    if (!methods) {
-      return error(404, "not-found", "No such route", request.requestId);
+    const error = (status: number, code: ErrorCode, message: string) =>
+      errorResult(request.requestId, status, code, message);
+    for (const { pattern, methods } of routes) {
+      const match = pattern.exec(request.path);
+      if (!match) continue;
+      const handler = methods[request.method];
+      if (!handler) {
+        const allow = Object.keys(methods).join(", ");
+        return errorResult(
+          request.requestId,
+          405,
+          "method-not-allowed",
+          `Use ${allow}`,
+          { allow },
+        );
+      }
+      return handler(request, match.slice(1), error);
     }
-    const handler = methods[request.method];
-    if (!handler) {
-      const allow = Object.keys(methods).join(", ");
-      return error(
-        405,
-        "method-not-allowed",
-        `Use ${allow}`,
-        request.requestId,
-        {
-          allow,
-        },
-      );
-    }
-    return handler(request);
+    return error(404, "not-found", "No such route");
   }
 
   return {
@@ -85,7 +131,12 @@ export function createApi(deps: { repo: RunRepo; logger?: Logger }) {
           requestId: request.requestId,
           error: err instanceof Error ? err.message : String(err),
         });
-        result = error(500, "internal", "Unexpected error", request.requestId);
+        result = errorResult(
+          request.requestId,
+          500,
+          "internal",
+          "Unexpected error",
+        );
       }
       logger.info({
         msg: "request",

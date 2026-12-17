@@ -17,6 +17,7 @@ function call(repo: RunRepo, method = "GET", path = "/health") {
     method,
     path,
     requestId: "req-1",
+    headers: {},
   });
 }
 
@@ -56,19 +57,17 @@ describe("GET /health", () => {
 
   it("reports a failing storage read as unreachable and logs it", async () => {
     const logger = { info: vi.fn(), error: vi.fn() };
-    const failing: RunRepo = {
-      kind: "dynamodb",
-      getVersion: () => Promise.reject(new Error("timeout")),
-    };
+    const failing = new MemoryRunRepo(seeded);
+    failing.getVersion = () => Promise.reject(new Error("timeout"));
     const res = await createApi({ repo: failing, logger }).handle({
       method: "GET",
       path: "/health",
       requestId: "req-2",
+      headers: {},
     });
     expect(res.statusCode).toBe(503);
     expect(JSON.parse(res.body)).toMatchObject({
       reason: "storage-unreachable",
-      storage: "dynamodb",
     });
     expect(logger.error).toHaveBeenCalledWith(
       expect.objectContaining({ requestId: "req-2" }),
@@ -97,6 +96,7 @@ describe("routing", () => {
       method: "GET",
       path: "/health",
       requestId: "req-3",
+      headers: {},
     });
     expect(logger.info).toHaveBeenCalledWith(
       expect.objectContaining({

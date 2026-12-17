@@ -53,12 +53,12 @@ Resources:
         - HasWebOrigin
         - AllowOrigins: [!Ref WebOrigin, "http://localhost:5173"]
           AllowMethods: [GET, POST, OPTIONS]
-          AllowHeaders: [content-type]
+          AllowHeaders: [content-type, x-run-token]
           ExposeHeaders: [x-request-id]
           MaxAge: 600
         - AllowOrigins: ["http://localhost:5173"]
           AllowMethods: [GET, POST, OPTIONS]
-          AllowHeaders: [content-type]
+          AllowHeaders: [content-type, x-run-token]
           ExposeHeaders: [x-request-id]
           MaxAge: 600
       DefaultRouteSettings:
@@ -84,8 +84,17 @@ Resources:
           TABLE_NAME: !Ref RunsTable
           NODE_OPTIONS: --enable-source-maps
       Policies:
-        - DynamoDBReadPolicy:
-            TableName: !Ref RunsTable
+        # Only the actions the API uses, on this one table. TransactWriteItems is
+        # authorised per item through PutItem, UpdateItem and ConditionCheckItem.
+        - Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:Query
+                - dynamodb:PutItem
+                - dynamodb:UpdateItem
+                - dynamodb:ConditionCheckItem
+              Resource: !GetAtt RunsTable.Arn
       Events:
         Health:
           Type: HttpApi

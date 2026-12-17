@@ -2,7 +2,7 @@
 
 ```
 Browser (Amplify Hosting)
-   │  GET /health            CORS: hosted origin + localhost:5173
+   │  GET /health, POST /runs, GET /runs/{id}   CORS: hosted origin + localhost:5173
    ▼
 API Gateway HTTP API        throttled: 10 req/s, burst 20
    │
@@ -10,17 +10,20 @@ API Gateway HTTP API        throttled: 10 req/s, burst 20
 Lambda (Node.js 24, arm64)  apps/api/src/handler.ts → app.ts → routes/*
    │  RunRepo interface
    ▼
-DynamoDB (on demand)        PK/SK keys, TTL on expiresAt, read-only IAM for now
+DynamoDB (on demand)        PK/SK keys, TTL on expiresAt, IAM scoped to the one table
 ```
 
 ## Layout
 
 - `packages/contracts` — Zod schemas shared by the browser, the API, tests and scripts. Every response is validated against them.
-- `apps/api/src/app.ts` — transport-neutral router. Takes `{ method, path, requestId }`, returns status, headers and JSON. Logs one line per request with status and duration.
+- `apps/api/src/app.ts` — transport-neutral router. Takes `{ method, path, headers, body, requestId }`, returns status, headers and JSON. Logs one line per request with status and duration.
+- `apps/api/src/routes/runs.ts` — create and open demo runs: token issue and check, expiry, the daily run limit.
+- `apps/api/src/fixtures.ts` — the fixture allowlist. Every fixture is schema-checked and passes `validateNetwork` before a run is created from it.
 - `apps/api/src/handler.ts` — Lambda adapter. Builds the DynamoDB client once per container and uses the Lambda request ID, so the ID shown in the browser matches the log lines.
-- `apps/api/src/storage/runRepo.ts` — the storage boundary. `DynamoRunRepo` for AWS, `MemoryRunRepo` for local development and tests. Routes never import the AWS SDK.
+- `apps/api/src/storage/runRepo.ts` — the storage boundary. `DynamoRunRepo` for AWS, `MemoryRunRepo` for local development and tests. Routes never import the AWS SDK. `runItems.ts` maps a run to and from its DynamoDB items.
 - `apps/web/vite.config.ts` — runs the same `app.ts` with `MemoryRunRepo` inside the dev server, so local development needs no AWS access.
-- `packages/engine` — reserved for the deterministic simulation and recovery logic. It will receive a snapshot and explicit time, never call AWS or read the clock.
+- `packages/engine` — deterministic logic with no I/O. `state.ts` holds `validateNetwork` (references, storage classes, capacities, reservations) and the inventory ledger. It receives a snapshot and explicit time, never calls AWS or reads the clock.
+- `data/network.json` — the synthetic winter-corridor fixture.
 - `infra/template.yaml` — SAM stack: HTTP API, Lambda, table, log group (7-day retention) and an optional monthly cost budget.
 - `scripts/` — `deploy`, `seed` and `smoke`. They call the AWS CLI, so they use the same `aws login` session and store nothing.
 
@@ -32,6 +35,30 @@ DynamoDB (on demand)        PK/SK keys, TTL on expiresAt, read-only IAM for now
 | 503       | `status: "unavailable"`, reason                       | `version-record-missing`, `version-record-invalid` or `storage-unreachable` |
 | 404 / 405 | `error.code`, requestId                               | Unknown path or wrong method                                                |
 
+## Run data model
+
+One run is one DynamoDB partition, so a run is read with a single strongly consistent `Query` and never mixes with another run.
+
+| PK         | SK                  | Holds                                                                   |
+| ---------- | ------------------- | ----------------------------------------------------------------------- |
+| `RUN#<id>` | `META`              | Run metadata, token hash, state version, locations, warehouses and SKUs |
+| `RUN#<id>` | `VEHICLE#<id>`      | One truck                                                               |
+| `RUN#<id>` | `STOCK#<wh>#<sku>`  | Available, reserved and stored units of one SKU at one warehouse        |
+| `RUN#<id>` | `ORDER#<id>`        | One customer order                                                      |
+| `RUN#<id>` | `SHIPMENT#<id>`     | One movement of units on a truck                                        |
+| `SYSTEM`   | `RUNS#<yyyy-mm-dd>` | Runs created that UTC day                                               |
+
+- Every item carries `expiresAt` (epoch seconds, 24 h). DynamoDB TTL deletes them eventually; the API also treats an expired run as gone, because TTL can lag by days.
+- Creating a run is one `TransactWriteItems`: increment the day counter under its limit, then put every item with `attribute_not_exists(PK)`. Either the whole run exists or none of it does, and the quota is never consumed by a failed create.
+- Quantities are integers: money in paise, time in simulation minutes from the fixture's clock start, weight in grams, volume in litres.
+- Inventory states are `available`, `reserved` and `stored` at warehouses, plus `inTransit` and `delivered` derived from shipments. Their sum per SKU is the ledger total, which later checkpoints must keep constant.
+
+## Run tokens
+
+- 32 random bytes, base64url, returned once by `POST /runs`. Only its SHA-256 is stored, and it is compared in constant time.
+- Sent in the `x-run-token` header, never in the URL, so it stays out of access logs and browser history. Logs carry the run ID, never the token.
+- It guards synthetic demo data in one browser's `localStorage`. It is not a user account, and nothing private is stored behind it.
+
 ## Decisions
 
 - **The Lambda is bundled by our own esbuild step**, not SAM's builder. SAM's esbuild builder expects a `package.json` per function, and this repository deliberately has one root `package.json`. `npm run deploy` builds first, then `sam deploy` packages `apps/api/dist/lambda`.
@@ -41,7 +68,6 @@ DynamoDB (on demand)        PK/SK keys, TTL on expiresAt, read-only IAM for now
 
 ## Next checkpoints
 
-1. Isolated demo runs with orders, warehouse stock and vehicles (`PK=RUN#id`), with per-run tokens.
-2. A replayable map with a controllable simulation clock.
-3. Fog disruptions, costed recovery options, warehouse substitution and passing-truck pickup in the engine.
-4. Transactional approval with conflict handling, and a seeded benchmark against baseline policies.
+1. A replayable map with a controllable simulation clock.
+2. Fog disruptions, costed recovery options, warehouse substitution and passing-truck pickup in the engine.
+3. Transactional approval with conflict handling, and a seeded benchmark against baseline policies.

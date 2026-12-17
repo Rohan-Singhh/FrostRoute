@@ -2,9 +2,13 @@
 //   npm run smoke                          expects a seeded, healthy API
 //   node scripts/smoke.ts --expect unavailable  expects the explicit missing-record state
 //   node scripts/smoke.ts --url https://...     skips the stack lookup
+// Each run creates one demo run, which counts toward the daily run limit.
 import {
   ApiErrorSchema,
+  CreatedRunSchema,
   HealthSchema,
+  RUN_TOKEN_HEADER,
+  RunViewSchema,
 } from "../packages/contracts/src/index.ts";
 import { DEFAULT_STACK, cli, fail, requireStack } from "./lib/aws.ts";
 
@@ -34,9 +38,13 @@ function check(name: string, ok: boolean, detail = "") {
   if (!ok) failures += 1;
 }
 
-async function get(path: string, origin?: string) {
+async function get(
+  path: string,
+  origin?: string,
+  headers: Record<string, string> = {},
+) {
   const response = await fetch(apiUrl + path, {
-    headers: origin ? { origin } : {},
+    headers: { ...headers, ...(origin ? { origin } : {}) },
     signal: AbortSignal.timeout(10_000),
   });
   const body: unknown = await response.json().catch(() => null);
@@ -100,6 +108,67 @@ if (webOrigin) {
 } else {
   console.log("- hosted origin not configured yet (deploy with --web-origin)");
 }
+
+// Runs: creates one real run (counts toward the daily run limit; expires in 24 h).
+const created = await fetch(apiUrl + "/runs", {
+  method: "POST",
+  headers: { "content-type": "application/json" },
+  body: JSON.stringify({ fixture: "winter-corridor" }),
+  signal: AbortSignal.timeout(10_000),
+});
+const createdBody = CreatedRunSchema.safeParse(
+  await created.json().catch(() => null),
+);
+check(
+  "POST /runs creates a run (201)",
+  created.status === 201 && createdBody.success,
+);
+if (createdBody.success) {
+  const { token, run } = createdBody.data;
+  const path = `/runs/${run.runId}`;
+  const own = await get(path, undefined, { [RUN_TOKEN_HEADER]: token });
+  const view = RunViewSchema.safeParse(own.body);
+  check(
+    "GET /runs/{id} with its token returns the run",
+    own.response.status === 200 &&
+      view.success &&
+      view.data.runId === run.runId,
+    view.success ? `total units ${view.data.inventory[0]?.total}` : "",
+  );
+  const noToken = await get(path);
+  check("missing token is rejected (401)", noToken.response.status === 401);
+  const wrong = await get(path, undefined, {
+    [RUN_TOKEN_HEADER]: "x".repeat(43),
+  });
+  check("wrong token is rejected (403)", wrong.response.status === 403);
+}
+
+const badFixture = await fetch(apiUrl + "/runs", {
+  method: "POST",
+  headers: { "content-type": "application/json" },
+  body: JSON.stringify({ fixture: "../etc/passwd" }),
+  signal: AbortSignal.timeout(10_000),
+});
+check("unknown fixture is rejected (400)", badFixture.status === 400);
+
+const preflight = await fetch(
+  apiUrl + "/runs/00000000-0000-4000-8000-000000000000",
+  {
+    method: "OPTIONS",
+    headers: {
+      origin: "http://localhost:5173",
+      "access-control-request-method": "GET",
+      "access-control-request-headers": RUN_TOKEN_HEADER,
+    },
+    signal: AbortSignal.timeout(10_000),
+  },
+);
+check(
+  `CORS preflight allows the ${RUN_TOKEN_HEADER} header`,
+  (preflight.headers.get("access-control-allow-headers") ?? "")
+    .toLowerCase()
+    .includes(RUN_TOKEN_HEADER),
+);
 
 if (failures) fail(`${failures} check(s) failed`);
 console.log("\nAll smoke checks passed.");

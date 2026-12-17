@@ -1,112 +1,167 @@
-import { useEffect, useState } from "react";
-import { apiBase, fetchHealth, type HealthResult } from "./api";
+import { useCallback, useEffect, useState } from "react";
+import type { RunView } from "../../../packages/contracts/src/index";
+import {
+  apiBase,
+  createRun,
+  fetchHealth,
+  getRun,
+  type HealthResult,
+} from "./api";
+import { forgetRun, loadSavedRun, saveRun } from "./runStore";
+import { NetworkPanel } from "./panels/NetworkPanel";
 
-type View = { kind: "checking" } | HealthResult;
+const FIXTURE = "winter-corridor";
 
-const reasonText: Record<string, string> = {
-  "version-record-missing": "The version record has not been seeded yet.",
-  "version-record-invalid": "The stored version record is malformed.",
-  "storage-unreachable": "The API could not read its table.",
-};
+type RunState =
+  | { kind: "loading" }
+  | { kind: "none"; notice?: string }
+  | { kind: "ready"; run: RunView }
+  | { kind: "error"; detail: string };
 
-export default function App() {
-  const [view, setView] = useState<View>({ kind: "checking" });
-  const [attempt, retry] = useState(0);
-
+function HealthChip() {
+  const [health, setHealth] = useState<HealthResult | null>(null);
   useEffect(() => {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 8000);
-    let active = true;
     fetchHealth(controller.signal)
-      .then((result) => {
-        if (active) setView(result);
-      })
+      .then(setHealth)
       .finally(() => clearTimeout(timer));
-    return () => {
-      active = false;
-      clearTimeout(timer);
-      controller.abort();
-    };
-  }, [attempt]);
+    return () => controller.abort();
+  }, []);
+  const ok = health?.kind === "health" && health.health.status === "ok";
+  const label = !health
+    ? "Checking API"
+    : ok && health.kind === "health"
+      ? `API connected · ${health.health.storage}`
+      : "API unavailable";
+  return (
+    <span
+      role="status"
+      className={`rounded-full px-3 py-1 text-xs font-medium ${
+        !health
+          ? "bg-slate-100 text-slate-600"
+          : ok
+            ? "bg-emerald-100 text-emerald-800"
+            : "bg-red-100 text-red-800"
+      }`}
+      title={apiBase || "same origin"}
+    >
+      {label}
+    </span>
+  );
+}
 
-  const health = view.kind === "health" ? view.health : null;
-  const label =
-    view.kind === "checking"
-      ? "Checking"
-      : health?.status === "ok"
-        ? "Connected"
-        : health
-          ? "Unavailable"
-          : "Unreachable";
-  const tone =
-    label === "Connected"
-      ? "text-emerald-700"
-      : label === "Checking"
-        ? "text-slate-500"
-        : "text-red-700";
+export default function App() {
+  const [state, setState] = useState<RunState>({ kind: "loading" });
+  const [busy, setBusy] = useState(false);
+
+  const open = useCallback(async (signal: AbortSignal) => {
+    const saved = loadSavedRun();
+    if (!saved) return setState({ kind: "none" });
+    const result = await getRun(saved.runId, saved.token, signal);
+    if (signal.aborted) return;
+    if (result.kind === "run") setState({ kind: "ready", run: result.run });
+    else if (result.kind === "gone") {
+      forgetRun();
+      setState({
+        kind: "none",
+        notice: `Your previous run is no longer available (${result.detail}).`,
+      });
+    } else setState({ kind: "error", detail: result.detail });
+  }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void open(controller.signal);
+    return () => controller.abort();
+  }, [open]);
+
+  async function startRun() {
+    setBusy(true);
+    const result = await createRun(FIXTURE);
+    setBusy(false);
+    if (result.kind === "error")
+      return setState({ kind: "error", detail: result.detail });
+    saveRun({ runId: result.created.run.runId, token: result.created.token });
+    setState({ kind: "ready", run: result.created.run });
+  }
 
   return (
-    <main className="min-h-screen grid place-items-center p-6">
-      <section className="w-full max-w-lg rounded-2xl bg-white p-8 shadow-sm">
-        <p className="text-xs font-semibold tracking-widest text-slate-500 uppercase">
-          Winter logistics · System check
-        </p>
-        <h1 className="mt-3 text-4xl font-bold tracking-tight">FrostRoute</h1>
-        <div className="mt-8 flex flex-wrap justify-between gap-3 border-y border-slate-200 py-5">
-          <span>
-            {apiBase ? "Configured API" : "Local API"} <code>/health</code>
-          </span>
-          <strong role="status" className={tone}>
-            {label}
-          </strong>
+    <main className="mx-auto min-h-screen max-w-6xl min-w-0 p-4 sm:p-8">
+      <header className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <p className="text-xs font-semibold tracking-widest text-slate-500 uppercase">
+            Winter freight recovery
+          </p>
+          <h1 className="text-3xl font-bold tracking-tight">FrostRoute</h1>
         </div>
-        <dl className="mt-5 grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-sm">
-          {health?.status === "ok" && (
-            <>
-              <dt className="text-slate-500">Version</dt>
-              <dd data-testid="version">{health.version}</dd>
-              <dt className="text-slate-500">Seeded</dt>
-              <dd>{new Date(health.seededAt).toLocaleString()}</dd>
-            </>
+        <HealthChip />
+      </header>
+
+      {state.kind === "loading" && (
+        <p className="mt-10 text-slate-500">Opening your run…</p>
+      )}
+
+      {(state.kind === "none" || state.kind === "error") && (
+        <section className="mt-8 max-w-xl rounded-2xl bg-white p-8 shadow-sm">
+          <h2 className="text-xl font-semibold">Start a demo run</h2>
+          <p className="mt-2 text-sm text-slate-600">
+            A run is your own copy of a synthetic logistics network: warehouses,
+            trucks, stock and orders. Nobody else can see or change it, and it
+            expires after 24 hours.
+          </p>
+          {state.kind === "none" && state.notice && (
+            <p className="mt-3 text-sm text-amber-700">{state.notice}</p>
           )}
-          {health?.status === "unavailable" && (
-            <>
-              <dt className="text-slate-500">Reason</dt>
-              <dd data-testid="reason">
-                {reasonText[health.reason] ?? health.reason}
-              </dd>
-            </>
+          {state.kind === "error" && (
+            <p role="alert" className="mt-3 text-sm text-red-700">
+              {state.detail}
+            </p>
           )}
-          {health && (
-            <>
-              <dt className="text-slate-500">Storage</dt>
-              <dd>{health.storage}</dd>
-              <dt className="text-slate-500">Request ID</dt>
-              <dd>
-                <code className="break-all" data-testid="request-id">
-                  {health.requestId}
-                </code>
-              </dd>
-            </>
-          )}
-          {view.kind === "unreachable" && (
-            <>
-              <dt className="text-slate-500">Detail</dt>
-              <dd>{view.detail}</dd>
-            </>
-          )}
-        </dl>
-        <button
-          className="mt-6 rounded-lg bg-slate-900 px-4 py-2 text-sm text-white cursor-pointer disabled:opacity-50"
-          disabled={view.kind === "checking"}
-          onClick={() => {
-            setView({ kind: "checking" });
-            retry((n) => n + 1);
-          }}
-        >
-          Check again
-        </button>
-      </section>
+          <button
+            className="mt-6 cursor-pointer rounded-lg bg-slate-900 px-4 py-2 text-sm text-white disabled:opacity-50"
+            disabled={busy}
+            onClick={startRun}
+          >
+            {busy ? "Creating…" : "Start a run"}
+          </button>
+        </section>
+      )}
+
+      {state.kind === "ready" && (
+        <>
+          <section className="mt-6 flex flex-wrap items-start justify-between gap-4 rounded-2xl bg-white p-5 shadow-sm">
+            <div className="min-w-0">
+              <h2 className="text-xl font-semibold">{state.run.title}</h2>
+              <p className="mt-1 text-xs text-slate-500">
+                Run <code data-testid="run-id">{state.run.runId}</code> · state
+                v{state.run.stateVersion} · expires{" "}
+                {new Date(state.run.expiresAt).toLocaleString()} · clock starts{" "}
+                {state.run.clockStartLabel}
+              </p>
+              <p className="mt-2 max-w-3xl text-xs text-slate-600">
+                <span className="mr-1 rounded bg-amber-100 px-1.5 py-0.5 font-medium text-amber-800">
+                  Simulated
+                </span>
+                {state.run.provenance}
+              </p>
+            </div>
+            <button
+              className="cursor-pointer rounded-lg border border-slate-300 px-3 py-1.5 text-sm disabled:opacity-50"
+              disabled={busy}
+              onClick={() => {
+                forgetRun();
+                void startRun();
+              }}
+            >
+              New run
+            </button>
+          </section>
+          <div className="mt-5 min-w-0">
+            <NetworkPanel run={state.run} />
+          </div>
+        </>
+      )}
     </main>
   );
 }

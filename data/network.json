@@ -1,0 +1,188 @@
+{
+  "id": "winter-corridor",
+  "title": "Winter corridor: Ludhiana to Delhi",
+  "provenance": "Synthetic demo network. Place names and coordinates are approximate and illustrative; quantities, capacities, deadlines and penalties are invented for the demo.",
+  "clockStartLabel": "05:00 IST",
+  "snapshot": {
+    "locations": [
+      {
+        "id": "WH-A",
+        "kind": "warehouse",
+        "name": "Warehouse A, Ludhiana",
+        "lat": 30.901,
+        "lng": 75.857
+      },
+      {
+        "id": "WH-B",
+        "kind": "warehouse",
+        "name": "Warehouse B, Ambala",
+        "lat": 30.378,
+        "lng": 76.776
+      },
+      {
+        "id": "WH-D",
+        "kind": "warehouse",
+        "name": "Warehouse D, Kundli",
+        "lat": 28.877,
+        "lng": 77.117
+      },
+      {
+        "id": "HUB-H",
+        "kind": "hub",
+        "name": "Transfer hub H, Panipat",
+        "lat": 29.39,
+        "lng": 76.963
+      },
+      {
+        "id": "CUST-C",
+        "kind": "customer",
+        "name": "Customer C, Okhla, Delhi",
+        "lat": 28.535,
+        "lng": 77.271
+      },
+      {
+        "id": "CUST-E",
+        "kind": "customer",
+        "name": "Customer E, Chandigarh",
+        "lat": 30.733,
+        "lng": 76.779
+      }
+    ],
+    "warehouses": [
+      {
+        "locationId": "WH-A",
+        "storageClasses": ["ambient"],
+        "capacityUnits": 1000,
+        "receivingOpenMinute": 0,
+        "receivingCloseMinute": 1440,
+        "allowsSubstitution": true
+      },
+      {
+        "locationId": "WH-B",
+        "storageClasses": ["ambient"],
+        "capacityUnits": 600,
+        "receivingOpenMinute": 120,
+        "receivingCloseMinute": 1200,
+        "allowsSubstitution": true
+      },
+      {
+        "locationId": "WH-D",
+        "storageClasses": ["ambient", "chilled"],
+        "capacityUnits": 800,
+        "receivingOpenMinute": 0,
+        "receivingCloseMinute": 1440,
+        "allowsSubstitution": true
+      }
+    ],
+    "skus": [
+      {
+        "id": "SKU-BLANKET",
+        "name": "Thermal blankets, carton of 10",
+        "unitWeightGrams": 12000,
+        "unitVolumeLitres": 60,
+        "storageClass": "ambient",
+        "interchangeable": true
+      }
+    ],
+    "vehicles": [
+      {
+        "id": "TRK-1",
+        "name": "Truck 1",
+        "capacityGrams": 9000000,
+        "capacityLitres": 30000,
+        "storageClasses": ["ambient"],
+        "locationId": "WH-A",
+        "status": "en-route"
+      },
+      {
+        "id": "TRK-2",
+        "name": "Truck 2",
+        "capacityGrams": 9000000,
+        "capacityLitres": 30000,
+        "storageClasses": ["ambient", "chilled"],
+        "locationId": "WH-D",
+        "status": "idle"
+      },
+      {
+        "id": "TRK-3",
+        "name": "Truck 3",
+        "capacityGrams": 6000000,
+        "capacityLitres": 20000,
+        "storageClasses": ["ambient"],
+        "locationId": "WH-B",
+        "status": "idle"
+      }
+    ],
+    "stock": [
+      {
+        "warehouseId": "WH-A",
+        "skuId": "SKU-BLANKET",
+        "available": 200,
+        "reserved": 0,
+        "stored": 0
+      },
+      {
+        "warehouseId": "WH-B",
+        "skuId": "SKU-BLANKET",
+        "available": 300,
+        "reserved": 60,
+        "stored": 0
+      },
+      {
+        "warehouseId": "WH-D",
+        "skuId": "SKU-BLANKET",
+        "available": 150,
+        "reserved": 0,
+        "stored": 0
+      }
+    ],
+    "orders": [
+      {
+        "id": "ORD-1",
+        "customerId": "CUST-C",
+        "skuId": "SKU-BLANKET",
+        "quantity": 100,
+        "earliestMinute": 0,
+        "deadlineMinute": 540,
+        "deadlineType": "hard",
+        "priority": "priority",
+        "divisible": true,
+        "latePenaltyPaisePerHour": 50000
+      },
+      {
+        "id": "ORD-2",
+        "customerId": "CUST-E",
+        "skuId": "SKU-BLANKET",
+        "quantity": 60,
+        "earliestMinute": 120,
+        "deadlineMinute": 480,
+        "deadlineType": "soft",
+        "priority": "standard",
+        "divisible": false,
+        "latePenaltyPaisePerHour": 30000
+      }
+    ],
+    "shipments": [
+      {
+        "id": "SHP-1",
+        "orderId": "ORD-1",
+        "skuId": "SKU-BLANKET",
+        "quantity": 100,
+        "originId": "WH-A",
+        "destinationId": "CUST-C",
+        "vehicleId": "TRK-1",
+        "status": "in-transit"
+      },
+      {
+        "id": "SHP-2",
+        "orderId": "ORD-2",
+        "skuId": "SKU-BLANKET",
+        "quantity": 60,
+        "originId": "WH-B",
+        "destinationId": "CUST-E",
+        "vehicleId": "TRK-3",
+        "status": "planned"
+      }
+    ]
+  }
+}
