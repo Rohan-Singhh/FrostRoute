@@ -5,16 +5,14 @@ import type {
 } from "../../../packages/contracts/src/index";
 
 /**
- * The one-click demo fog. It is sent as an ordinary fog event; what it does
- * to the orders is worked out from the run's state, never written here.
+ * The demo fog the fog form opens on. It is sent as an ordinary fog event;
+ * what it does to the orders is worked out from the run's state.
  */
 export const PRESET_FOG: {
-  label: string;
   zoneId: string;
   effect: FogEffect;
   lastsMinutes: number;
 } = {
-  label: "Fog hits the Yamuna Expressway",
   zoneId: "FOG-YEW",
   effect: { type: "slowdown", speedPercent: 40 },
   lastsMinutes: 240,

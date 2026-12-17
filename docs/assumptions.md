@@ -26,9 +26,9 @@ What the demo takes as given, and where a number came from. Everything here is s
 
 ## Fog
 
-- Fog belts (`data/scenarios/fog.json`) are illustrative areas where winter fog is common: the Yamuna Expressway from Jewar to Agra, the Agra–Lucknow Expressway from Etawah to Kannauj, and the Rohilkhand belt from Moradabad to Bareilly. Each is drawn 8 km either side of the roads it follows. They are not weather data.
+- Fog belts (`data/scenarios/fog.json`) are illustrative areas where winter fog is common: the Yamuna Expressway from Jewar to Agra, the Agra–Lucknow Expressway from Agra to Etawah and from Etawah to Kannauj, and the Rohilkhand belt from Moradabad to Bareilly. Each is drawn 8 km either side of the roads it follows. They are not weather data.
 - A road is in a zone when at least a third of its length lies inside it; the whole road is then affected. On the demo corridor roads are cut where a belt starts and ends, so every road is either at least 90% inside a belt or at most 10%, and the one-third rule never has to decide. A test enforces this.
-- The one-click demo fog is dense fog (40% speed) on the Yamuna Expressway belt for 4 hours from now. It is an ordinary fog event; what it does to orders is computed from the run's state.
+- Fog is a what-if the user chooses, not a forecast: real winter fog can cover most of the plain between Delhi and Lucknow, while the demo lets fog form only in these belts. The fog form opens on dense fog (40% speed) on the Yamuna Expressway belt for 4 hours from now; what it does to orders is computed from the run's state.
 - Fog effects are chosen by the user: 25%, 40% or 60% of normal speed, or the roads closed. Real fog varies along a road and over time; here it is uniform over a zone for its whole window.
 - Fog can be added only from the current minute onward. Forecasts are modelled as fog that starts later; a closure is known to trucks from the minute it is added.
 - Warehouses, the hub and junctions marked as truck stops (Jewar and Mathura on the Yamuna Expressway, Moradabad, Bareilly) are permitted holding points. Customer sites and the other junctions are not. Which points are permitted is a demo assumption.

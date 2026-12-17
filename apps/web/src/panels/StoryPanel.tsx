@@ -1,17 +1,11 @@
-import { useState, type ReactNode } from "react";
 import type {
   NetworkSnapshot,
   RunView,
 } from "../../../../packages/contracts/src/index";
-import {
-  HORIZON_MINUTE,
-  MAX_DISRUPTIONS,
-} from "../../../../packages/contracts/src/index";
 import type { OrderImpact } from "../../../../packages/engine/src/index";
 import { clockAt } from "../format";
-import { PRESET_FOG } from "../fog";
+import { truckRole } from "../places";
 import { orderLines, situation, type Tone } from "../story";
-import type { FogRequest } from "./FogPanel";
 import { Pill } from "./NetworkPanel";
 
 const TONE: Record<Tone, string> = {
@@ -38,76 +32,20 @@ function EstimateNote({ s }: { s: NetworkSnapshot }) {
   );
 }
 
-type StepState = "done" | "now" | "next" | "later";
-
-function Step(props: {
-  n: number;
-  state: StepState;
-  title: string;
-  children?: ReactNode;
-}) {
-  const dot = {
-    done: "bg-emerald-600 text-white",
-    now: "bg-slate-900 text-white",
-    next: "bg-white text-slate-700 ring-1 ring-slate-300",
-    later: "bg-slate-100 text-slate-400",
-  }[props.state];
-  return (
-    <li
-      className={`flex min-w-0 gap-2 ${props.state === "later" ? "text-slate-400" : ""}`}
-      data-state={props.state}
-    >
-      <span
-        className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-bold ${dot}`}
-      >
-        {props.state === "done" ? "✓" : props.n}
-      </span>
-      <div className="min-w-0 text-sm">
-        <p className="font-medium">{props.title}</p>
-        {props.children}
-      </div>
-    </li>
-  );
-}
-
 /**
- * The top of the page: what is happening, what to do next and which orders
- * are at risk, in plain language. Every time and delay is computed from the
- * run's state.
+ * The top of the page: what is happening, which orders are at risk and what
+ * each truck is doing, in plain language. Every time and delay is computed
+ * from the run's state.
  */
 export function StoryPanel(props: {
   run: RunView;
   live: NetworkSnapshot;
   impacts: OrderImpact[];
-  minute: number;
-  busy: boolean;
-  onFog: (request: FogRequest) => Promise<boolean>;
 }) {
-  const { run, live, impacts, minute, busy } = props;
+  const { run, live, impacts } = props;
   const at = (m: number) => clockAt(m, run.clockStartLabel);
   const lines = orderLines(live, impacts);
   const headline = situation(lines[0], at);
-  const [pending, setPending] = useState<FogRequest | null>(null);
-
-  const zone = live.fogZones.find((z) => z.id === PRESET_FOG.zoneId);
-  const ended = minute >= HORIZON_MINUTE;
-  const started = minute > 0 || run.clock.running;
-  const fogged = live.disruptions.length > 0;
-
-  async function sendPreset() {
-    const start = Math.min(HORIZON_MINUTE - 1, Math.ceil(minute));
-    const request: FogRequest = pending ?? {
-      eventId: crypto.randomUUID(),
-      kind: "fog",
-      zoneId: PRESET_FOG.zoneId,
-      startMinute: start,
-      endMinute: Math.min(HORIZON_MINUTE, start + PRESET_FOG.lastsMinutes),
-      effect: PRESET_FOG.effect,
-    };
-    setPending(request);
-    if (await props.onFog(request)) setPending(null);
-  }
-
   return (
     <section
       className="rounded-2xl bg-white p-5 shadow-sm"
@@ -123,53 +61,6 @@ export function StoryPanel(props: {
       <div className="mt-1 px-1">
         <EstimateNote s={live} />
       </div>
-
-      <ol className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
-        <Step n={1} state={started ? "done" : "now"} title="Start the day">
-          <p className="text-xs text-slate-500">
-            Press Play above. 30 min/s runs the day in under a minute.
-          </p>
-        </Step>
-        <Step
-          n={2}
-          state={fogged ? "done" : started ? "now" : "next"}
-          title={PRESET_FOG.label}
-        >
-          <button
-            className="mt-1 cursor-pointer rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-medium text-white disabled:opacity-50"
-            disabled={
-              busy ||
-              ended ||
-              !zone ||
-              live.disruptions.length >= MAX_DISRUPTIONS
-            }
-            onClick={() => void sendPreset()}
-            data-testid="preset-fog"
-          >
-            {pending ? "Retry sending fog" : "Send dense fog for 4 h"}
-          </button>
-          {!zone && (
-            <p className="mt-1 text-xs text-slate-500">
-              This run's map has no Yamuna Expressway belt. Start a new run.
-            </p>
-          )}
-        </Step>
-        <Step
-          n={3}
-          state={fogged ? "now" : "later"}
-          title="See what is at risk"
-        >
-          <p className="text-xs">On the map and in the orders below.</p>
-        </Step>
-        <Step n={4} state="later" title="Compare recovery options">
-          <p className="text-xs">
-            Coming next: wait, detour, store and resupply, transfer, split.
-          </p>
-        </Step>
-        <Step n={5} state="later" title="Approve one plan">
-          <p className="text-xs">Coming next.</p>
-        </Step>
-      </ol>
 
       <h3 className="mt-5 text-sm font-semibold">Orders</h3>
       <ul className="mt-2 grid gap-2 text-sm" data-testid="impacts">
@@ -216,6 +107,19 @@ export function StoryPanel(props: {
                 {h.permitted ? "" : " (not a permitted stop)"}
               </span>
             ))}
+          </li>
+        ))}
+      </ul>
+
+      <h3 className="mt-5 text-sm font-semibold">Trucks</h3>
+      <ul className="mt-2 grid gap-1 text-sm" data-testid="trucks">
+        {live.vehicles.map((v) => (
+          <li key={v.id} data-testid={`truck-${v.id}`}>
+            <span className="mr-1 inline-flex h-5 w-5 items-center justify-center rounded-full bg-sky-600 text-[10px] font-bold text-white">
+              {v.id.replace("TRK-", "T")}
+            </span>
+            <span className="font-medium">{v.name}</span>{" "}
+            <span className="text-slate-600">{truckRole(live, v.id, at)}</span>
           </li>
         ))}
       </ul>

@@ -98,6 +98,11 @@ function RunScreen(props: {
       <section className="mt-6 flex flex-wrap items-start justify-between gap-4 rounded-2xl bg-white p-5 shadow-sm">
         <div className="min-w-0">
           <h2 className="text-xl font-semibold">{run.title}</h2>
+          <p className="mt-1 max-w-3xl text-sm text-slate-700">
+            When winter fog slows trucks, FrostRoute shows which deliveries will
+            miss their deadlines, and by how much. Press Play, add fog, and
+            watch the orders.
+          </p>
           <p className="mt-1 text-xs text-slate-500">
             Run <code data-testid="run-id">{run.runId}</code> · expires{" "}
             {new Date(run.expiresAt).toLocaleString()}
@@ -118,7 +123,7 @@ function RunScreen(props: {
         </button>
       </section>
 
-      <div className="mt-5 grid min-w-0 gap-5">
+      <div className="mt-5 grid min-w-0 grid-cols-1 gap-5">
         <RunControls
           run={run}
           minute={minute}
@@ -130,10 +135,10 @@ function RunScreen(props: {
             {props.notice}
           </p>
         )}
-        <StoryPanel
+        <StoryPanel run={run} live={live.snapshot} impacts={live.impacts} />
+        <FogPanel
           run={run}
           live={live.snapshot}
-          impacts={live.impacts}
           minute={minute}
           busy={props.busy}
           onFog={props.onFog}
@@ -145,27 +150,14 @@ function RunScreen(props: {
             </div>
           }
         >
-          <RunMap synced={synced} live={live.snapshot} minute={minute} />
+          <RunMap
+            synced={synced}
+            live={live.snapshot}
+            impacts={live.impacts}
+            minute={minute}
+          />
         </Suspense>
         <EventLog run={run} live={live.snapshot} pending={live.pending} />
-        <Fold
-          testId="advanced-fog"
-          title={`Advanced: custom fog${
-            live.snapshot.disruptions.length
-              ? ` (${live.snapshot.disruptions.length} fog event${live.snapshot.disruptions.length === 1 ? "" : "s"})`
-              : ""
-          }`}
-        >
-          <div className="rounded-2xl bg-white p-5 shadow-sm">
-            <FogPanel
-              run={run}
-              live={live.snapshot}
-              minute={minute}
-              busy={props.busy}
-              onFog={props.onFog}
-            />
-          </div>
-        </Fold>
         <Fold
           testId="network-details"
           title="Network details: stock ledger, warehouses, trucks, orders and shipments"

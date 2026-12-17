@@ -32,7 +32,7 @@ DynamoDB (on demand)        PK/SK keys, TTL on expiresAt, IAM scoped to the one 
   - `disruption.ts` — which roads a fog zone covers, and each order's original and revised arrival.
 - `data/network.json` — the winter-corridor fixture: a fictional distributor on the Delhi–Lucknow corridor. `data/roads.json` — its OSM-based road network, and `data/scenarios/fog.json` — the fog belts a run can use. Both are generated from `data/osm/capture.json` (see [assumptions](assumptions.md)).
 - `scripts/capture-roads.ts` — captures road geometry and distance from OSRM once (`--fetch`) and derives the road files from the stored capture. `scripts/lib/roads.ts` holds the corridor definition, the checks and the derivation, so a test can confirm the committed files match the capture.
-- `apps/web/src/story.ts` and `panels/StoryPanel.tsx` — the situation line, guided steps and plain-language order list. Every time in them comes from the engine.
+- `apps/web/src/story.ts`, `places.ts` and `panels/StoryPanel.tsx` — the situation line, the plain-language order and truck lists, and the details card for a clicked place. Every number in them comes from the engine and the stock ledger.
 - `tests/fixtures/synthetic/` — a small hand-made network with round travel times for engine tests.
 - `infra/template.yaml` — SAM stack: HTTP API, Lambda, table, log group (7-day retention) and an optional monthly cost budget.
 - `scripts/` — `deploy`, `seed`, `smoke` and `capture-roads`. They call the AWS CLI, so they use the same `aws login` session and store nothing.

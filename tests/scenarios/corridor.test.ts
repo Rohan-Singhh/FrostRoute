@@ -131,6 +131,7 @@ describe("fog belts", () => {
       "E-JWR-MTR",
       "E-MTR-B",
     ]);
+    expect(edgesInZone(s, zone(s, "FOG-AGE"))).toEqual(["E-B-H"]);
     expect(edgesInZone(s, zone(s, "FOG-ELK"))).toEqual(["E-H-KNJ"]);
     expect(edgesInZone(s, zone(s, "FOG-RHK"))).toEqual(["E-MBD-BLY"]);
   });

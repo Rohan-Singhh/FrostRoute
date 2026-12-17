@@ -10,7 +10,7 @@ import {
 } from "../../../../packages/contracts/src/index";
 import { disruptionPhase } from "../../../../packages/engine/src/index";
 import { clockAt } from "../format";
-import { describeFog } from "../fog";
+import { PRESET_FOG, describeFog } from "../fog";
 import { Pill } from "./NetworkPanel";
 
 /** A fog request without its version: the caller adds the run's current one. */
@@ -50,7 +50,12 @@ export function FogPanel(props: {
 }) {
   const { run, live, minute, busy } = props;
   const at = (m: number) => clockAt(m, run.clockStartLabel);
-  const [zoneId, setZoneId] = useState(live.fogZones[0]?.id ?? "");
+  // Opens on the demo's fog: dense, on the Yamuna Expressway, from now, for 4 h.
+  const [zoneId, setZoneId] = useState(
+    live.fogZones.some((z) => z.id === PRESET_FOG.zoneId)
+      ? PRESET_FOG.zoneId
+      : (live.fogZones[0]?.id ?? ""),
+  );
   const [effect, setEffect] = useState("slow-40");
   const [delay, setDelay] = useState(0);
   const [hours, setHours] = useState(4);
@@ -87,23 +92,28 @@ export function FogPanel(props: {
   );
 
   return (
-    <section aria-label="Fog disruptions">
+    <section
+      className="rounded-2xl bg-white p-5 shadow-sm"
+      aria-label="Fog disruptions"
+    >
       <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <p className="text-xs text-slate-500">
+        <h2 className="text-lg font-semibold">Fog</h2>
+        <p className="max-w-2xl text-xs text-slate-500">
           <span className="mr-1 rounded bg-amber-100 px-1.5 py-0.5 font-medium text-amber-800">
-            Simulated
+            Scenario
           </span>
-          Fog slows or closes every road mostly inside its zone, from its start
-          time only.
+          Fog here is a what-if you choose, not a forecast. Pick a fog-prone
+          stretch, how thick and how long; every road in it slows or closes from
+          the start time.
         </p>
       </div>
 
       <div className="mt-3 flex flex-wrap items-end gap-3 text-sm">
-        <label className="grid gap-1">
+        <label className="grid w-full min-w-0 grid-cols-1 gap-1 sm:w-auto">
           <span className="text-xs text-slate-500">Zone</span>
           <select
             aria-label="Fog zone"
-            className="rounded-lg border border-slate-300 px-2 py-1.5"
+            className="w-full max-w-full rounded-lg border border-slate-300 px-2 py-1.5"
             value={zoneId}
             onChange={(e) => edit(setZoneId)(e.target.value)}
           >
@@ -114,11 +124,11 @@ export function FogPanel(props: {
             ))}
           </select>
         </label>
-        <label className="grid gap-1">
+        <label className="grid min-w-0 gap-1">
           <span className="text-xs text-slate-500">Effect</span>
           <select
             aria-label="Fog effect"
-            className="rounded-lg border border-slate-300 px-2 py-1.5"
+            className="max-w-full rounded-lg border border-slate-300 px-2 py-1.5"
             value={effect}
             onChange={(e) => edit(setEffect)(e.target.value)}
           >
@@ -129,11 +139,11 @@ export function FogPanel(props: {
             ))}
           </select>
         </label>
-        <label className="grid gap-1">
+        <label className="grid min-w-0 gap-1">
           <span className="text-xs text-slate-500">Starts</span>
           <select
             aria-label="Fog starts"
-            className="rounded-lg border border-slate-300 px-2 py-1.5"
+            className="max-w-full rounded-lg border border-slate-300 px-2 py-1.5"
             value={delay}
             onChange={(e) => edit(setDelay)(Number(e.target.value))}
           >
@@ -143,11 +153,11 @@ export function FogPanel(props: {
             <option value={120}>In 2 hours</option>
           </select>
         </label>
-        <label className="grid gap-1">
+        <label className="grid min-w-0 gap-1">
           <span className="text-xs text-slate-500">Lasts</span>
           <select
             aria-label="Fog lasts"
-            className="rounded-lg border border-slate-300 px-2 py-1.5"
+            className="max-w-full rounded-lg border border-slate-300 px-2 py-1.5"
             value={hours}
             onChange={(e) => edit(setHours)(Number(e.target.value))}
           >

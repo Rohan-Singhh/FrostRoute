@@ -13,8 +13,13 @@ import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?url";
 
 setWorkerUrl(workerUrl);
 import type { NetworkSnapshot } from "../../../../packages/contracts/src/index";
-import { vehiclePositions } from "../../../../packages/engine/src/index";
+import {
+  vehiclePositions,
+  type OrderImpact,
+} from "../../../../packages/engine/src/index";
+import { clockAt } from "../format";
 import { minuteNow, type Synced } from "../live";
+import { placeDetails, truckRole } from "../places";
 import {
   ROAD_COLOURS,
   roadSourceLabel,
@@ -45,13 +50,17 @@ const PLACE_STYLE: Record<string, string> = {
 export default function RunMap({
   synced,
   live,
+  impacts,
   minute,
 }: {
   synced: Synced;
   /** State at the current whole minute, for route and fog highlights. */
   live: NetworkSnapshot;
+  impacts: OrderImpact[];
   minute: number;
 }) {
+  const [selected, setSelected] = useState<string | null>(null);
+  const at = (m: number) => clockAt(m, synced.run.clockStartLabel);
   const container = useRef<HTMLDivElement>(null);
   const map = useRef<MapLibreMap | null>(null);
   const latest = useRef(synced);
@@ -123,6 +132,8 @@ export default function RunMap({
         if (sourceId === "basemap") setStatus("tiles-failed");
       });
 
+      // A click on the map itself, not on a place, closes the details card.
+      m.on("click", () => setSelected(null));
       m.on("load", () => {
         if (disposed) return;
         const first = latest.current.run.snapshot;
@@ -262,7 +273,19 @@ export default function RunMap({
           const el = document.createElement("div");
           el.className = `rounded-md px-1.5 py-0.5 text-[11px] font-medium shadow ${PLACE_STYLE[loc.kind] ?? ""}`;
           el.textContent = loc.name.split(",")[0] ?? loc.id;
-          el.title = loc.name;
+          el.title = `${loc.name}: click for stock and orders`;
+          el.dataset.place = loc.id;
+          el.setAttribute("role", "button");
+          el.tabIndex = 0;
+          el.style.cursor = "pointer";
+          const open = (e: Event) => {
+            e.stopPropagation();
+            setSelected(loc.id);
+          };
+          el.addEventListener("click", open);
+          el.addEventListener("keydown", (e) => {
+            if (e.key === "Enter" || e.key === " ") open(e);
+          });
           new Marker({ element: el, anchor: "bottom", offset: [0, -4] })
             .setLngLat([loc.lng, loc.lat])
             .addTo(m);
@@ -334,11 +357,55 @@ export default function RunMap({
     // fog stands in for `live` and `minute`: only fog state changes matter here.
   }, [fog, status]);
 
+  // Live: the card re-renders as trucks leave, arrive and stock moves.
+  const details = selected ? placeDetails(live, impacts, selected, at) : null;
+
+  // Each truck marker's tooltip says what it is doing now.
+  const roles = live.vehicles
+    .map((v) => `${v.id}=${v.name}: ${truckRole(live, v.id, at)}`)
+    .join("|");
+  useEffect(() => {
+    for (const entry of roles.split("|")) {
+      const [id, title] = entry.split(/=(.*)/s) as [string, string];
+      const el = container.current?.querySelector<HTMLElement>(
+        `[data-vehicle="${id}"]`,
+      );
+      if (el) el.title = title;
+    }
+  }, [roles, status]);
+
   return (
     <section className="overflow-hidden rounded-2xl bg-white shadow-sm">
       {/* Sized with h-full, not absolute inset-0: MapLibre's CSS sets position: relative on its container. */}
-      <div className="h-[480px]">
+      <div className="relative h-[480px]">
         <div ref={container} className="h-full w-full" data-testid="map" />
+        {details && (
+          <div
+            className="absolute top-3 left-3 z-10 w-72 max-w-[calc(100%-1.5rem)] rounded-xl bg-white/95 p-3 text-sm shadow-lg"
+            data-testid="place-card"
+            role="dialog"
+            aria-label={details.name}
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <p className="font-semibold">{details.name}</p>
+                <p className="text-xs text-slate-500">{details.kind}</p>
+              </div>
+              <button
+                className="cursor-pointer rounded px-1.5 text-slate-500 hover:bg-slate-100"
+                aria-label="Close"
+                onClick={() => setSelected(null)}
+              >
+                ×
+              </button>
+            </div>
+            <ul className="mt-2 space-y-1 text-slate-700">
+              {details.lines.map((l) => (
+                <li key={l}>{l}</li>
+              ))}
+            </ul>
+          </div>
+        )}
       </div>
       {status !== "ready" && (
         <p
@@ -385,6 +452,9 @@ export default function RunMap({
         <span>
           <span className="mr-1 inline-block h-3 w-3 rounded-full bg-amber-500 align-middle" />
           Truck holding or stranded
+        </span>
+        <span className="text-slate-500">
+          Click a place for its stock and orders.
         </span>
         <span className="ml-auto" data-testid="road-source">
           {roadSourceLabel(synced.run.snapshot)}

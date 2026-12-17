@@ -220,6 +220,11 @@ const FOG_ZONES = [
     roads: ["E-JWR-MTR", "E-MTR-B"],
   },
   {
+    id: "FOG-AGE",
+    name: "Agra–Lucknow Expressway belt, Agra to Etawah",
+    roads: ["E-B-H"],
+  },
+  {
     id: "FOG-ELK",
     name: "Agra–Lucknow Expressway belt, Etawah to Kannauj",
     roads: ["E-H-KNJ"],
