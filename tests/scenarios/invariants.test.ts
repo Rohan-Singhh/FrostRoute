@@ -256,7 +256,8 @@ describe("the larger benchmark fixture", () => {
         of(r.outcomes, "waiting").unfulfilled,
       );
     }
-  });
+    // Runs the benchmark twice: about 3 s locally, over 5 s on CI runners.
+  }, 60_000);
 
   it("includes days where nothing can be recovered, and keeps every invariant on them", () => {
     const base = benchmarkFixture();
