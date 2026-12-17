@@ -2,8 +2,8 @@
 // public OSRM router, then derives the app's road data from that capture.
 //   node scripts/capture-roads.ts --fetch   asks OSRM again and rewrites data/osm/capture.json
 //   node scripts/capture-roads.ts           rebuilds the derived files from the stored capture
-// Derived files: data/roads.json, data/scenarios/fog.json and the location
-// coordinates in data/network.json. The app and the tests never call OSRM.
+// Derived files: data/roads.json, data/scenarios/fog.json, data/road-stretches.json
+// and the location coordinates in data/network.json. The app and the tests never call OSRM.
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { parseArgs } from "node:util";
@@ -25,6 +25,7 @@ const CAPTURE = "data/osm/capture.json";
 const ROADS = "data/roads.json";
 const FOG = "data/scenarios/fog.json";
 const NETWORK = "data/network.json";
+const STRETCHES = "data/road-stretches.json";
 
 let lastCall = 0;
 async function fetchRoute(url: string): Promise<OsrmRoute> {
@@ -94,7 +95,7 @@ if (values.fetch || !existsSync(CAPTURE)) {
   capture = JSON.parse(readFileSync(CAPTURE, "utf8")) as Capture;
 }
 
-const { nodes, roads, fog, report } = derive(capture);
+const { nodes, roads, fog, stretches, report } = derive(capture);
 console.log(report.join("\n"));
 
 const network = JSON.parse(readFileSync(NETWORK, "utf8"));
@@ -111,9 +112,10 @@ for (const loc of network.snapshot.locations as {
 writeFileSync(NETWORK, JSON.stringify(network, null, 2) + "\n");
 writeFileSync(ROADS, JSON.stringify(roads, null, 2) + "\n");
 writeFileSync(FOG, JSON.stringify(fog, null, 2) + "\n");
-spawnSync("npx", ["prettier", "--write", NETWORK, ROADS, FOG], {
+writeFileSync(STRETCHES, JSON.stringify(stretches, null, 2) + "\n");
+spawnSync("npx", ["prettier", "--write", NETWORK, ROADS, FOG, STRETCHES], {
   stdio: "ignore",
 });
 console.log(
-  `wrote ${ROADS}, ${FOG} and the location coordinates in ${NETWORK}`,
+  `wrote ${ROADS}, ${FOG}, ${STRETCHES} and the location coordinates in ${NETWORK}`,
 );

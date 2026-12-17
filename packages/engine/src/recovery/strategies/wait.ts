@@ -1,0 +1,33 @@
+import type { NetworkSnapshot } from "../../../../contracts/src/index";
+import { legFrom, nodeName, type RoutePlan, type TripStart } from "../trip";
+
+/**
+ * Wait: keep to the planned roads and absorb the delay. Under a closure the
+ * truck holds at the last permitted stop before it (the engine's holding
+ * rule) until the road reopens; under a slowdown it drives on at reduced
+ * speed. This is also what happens if the dispatcher does nothing.
+ */
+export function waitPlan(s: NetworkSnapshot, start: TripStart): RoutePlan {
+  const x = start.shipment;
+  const timeline = legFrom(s, x, start.nodeId, start.minute, start.remaining);
+  const first = timeline.holds[0];
+  const title = first
+    ? `Wait at ${nodeName(s, first.nodeId)} until the road reopens, then continue as planned`
+    : timeline.arriveMinute > start.baselineEta
+      ? "Keep to the planned route and drive on through the fog"
+      : "Keep to the planned route";
+  const vehicle = s.vehicles.find((v) => v.id === x.vehicleId)?.name;
+  return {
+    id: `wait:${x.id}`,
+    strategy: "wait",
+    title,
+    route: start.remaining,
+    timeline,
+    warnings: timeline.holds
+      .filter((h) => !h.permitted)
+      .map(
+        (h) =>
+          `${vehicle ?? x.vehicleId} would wait at ${nodeName(s, h.nodeId)}, which is not a permitted stop.`,
+      ),
+  };
+}

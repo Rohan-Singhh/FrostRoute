@@ -30,10 +30,14 @@ DynamoDB (on demand)        PK/SK keys, TTL on expiresAt, IAM scoped to the one 
   - `simulate.ts` — `advanceTo(snapshot, minute)`: applies departures and arrivals due by that minute.
   - `clock.ts` — the simulation minute a clock shows at a given real time.
   - `disruption.ts` — which roads a fog zone covers, and each order's original and revised arrival.
+  - `recovery/` — costed recovery options. `trip.ts` finds where a plan can start (the next node, or where the truck holds) and the undisrupted rest of the trip every plan is measured against. `strategies/wait.ts` and `strategies/detour.ts` build road plans (detours by bounded simple-path search). `cost.ts` prices a plan's quantities into itemised lines from a rate card (tolls by named stretch, late penalties from each order), and compares options. `feasibility.ts` gives the readable reasons a plan is ruled out (closed road, past the day's end, short of stock). `options.ts` ties them together: `recoveryFor(snapshot, minute, { rates, stretches })` returns one comparison per order at risk. Later strategies build an `OptionDraft` and call `priceDraft`.
+- `packages/contracts/src/recovery.ts` — Zod schemas for the rate card, road stretches, cost lines, recovery options and comparisons, so the API can serve the same shapes later.
+- `data/rates.json` — the corridor's rate card, with sources. `data/road-stretches.json` — each road's named stretches and their lengths, derived from the OSRM capture for toll pricing.
+- `apps/web/src/costs.ts` and `panels/RecoveryPanel.tsx` — the options under the situation line when an order is at risk, and the "How costs are worked out" note. The browser computes them with the shared engine; no API call is involved yet.
 - `data/network.json` — the winter-corridor fixture: a fictional distributor on the Delhi–Lucknow corridor. `data/roads.json` — its OSM-based road network, and `data/scenarios/fog.json` — the fog belts a run can use. Both are generated from `data/osm/capture.json` (see [assumptions](assumptions.md)).
-- `scripts/capture-roads.ts` — captures road geometry and distance from OSRM once (`--fetch`) and derives the road files from the stored capture. `scripts/lib/roads.ts` holds the corridor definition, the checks and the derivation, so a test can confirm the committed files match the capture.
+- `scripts/capture-roads.ts` — captures road geometry and distance from OSRM once (`--fetch`) and derives the road files (including `data/road-stretches.json`) from the stored capture. `scripts/lib/roads.ts` holds the corridor definition, the checks and the derivation, so a test can confirm the committed files match the capture.
 - `apps/web/src/story.ts`, `places.ts` and `panels/StoryPanel.tsx` — the situation line, the plain-language order and truck lists, and the details card for a clicked place. Every number in them comes from the engine and the stock ledger.
-- `tests/fixtures/synthetic/` — a small hand-made network with round travel times for engine tests.
+- `tests/fixtures/synthetic/` — a small hand-made network with round travel times for engine tests. `tests/fixtures/workedExample.ts` — the owner's worked cost example on it, with test-only rates.
 - `infra/template.yaml` — SAM stack: HTTP API, Lambda, table, log group (7-day retention) and an optional monthly cost budget.
 - `scripts/` — `deploy`, `seed`, `smoke` and `capture-roads`. They call the AWS CLI, so they use the same `aws login` session and store nothing.
 
@@ -99,5 +103,5 @@ One run is one DynamoDB partition, so a run is read with a single strongly consi
 
 ## Next checkpoints
 
-1. Costed recovery options (wait, detour), warehouse substitution and passing-truck pickup in the engine.
-2. Transactional approval with conflict handling, and a seeded benchmark against baseline policies.
+1. Warehouse substitution and passing-truck pickup as further recovery strategies.
+2. Plans served by the API, transactional approval with conflict handling, and a seeded benchmark against baseline policies.

@@ -1,6 +1,6 @@
 # FrostRoute
 
-Winter freight recovery, built in TypeScript. Each visitor starts an isolated **demo run**: a private copy of a fictional distributor's network on the Delhi–Lucknow winter fog corridor (warehouses, trucks, stock, orders and shipments on OSM-based roads) stored in DynamoDB and opened with a per-run token. A server-owned simulation clock moves the trucks along their roads on a map, and every change is recorded in the run's event log. Simulated fog slows or closes roads, and the run shows which orders it delays or threatens. Recovery planning comes next.
+Winter freight recovery, built in TypeScript. Each visitor starts an isolated **demo run**: a private copy of a fictional distributor's network on the Delhi–Lucknow winter fog corridor (warehouses, trucks, stock, orders and shipments on OSM-based roads) stored in DynamoDB and opened with a per-run token. A server-owned simulation clock moves the trucks along their roads on a map, and every change is recorded in the run's event log. Simulated fog slows or closes roads, and the run shows which orders it delays or threatens. For an order at risk it lists the ways to recover (wait it out or take a detour) with each one's arrival, lateness and itemised extra cost, using real published rates where a source was found and labelling every assumption and unknown (see [assumptions](docs/assumptions.md#recovery-costs)). Approving a plan comes next.
 
 ## Run locally
 
@@ -16,17 +16,17 @@ Open the address Vite prints and choose **Start a run**, then **Play**. The chip
 
 ## Commands
 
-| Command                  | What it does                                                                                                                                                  |
-| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `npm run check`          | Type checking, lint, unit tests and both builds. CI runs this on every push.                                                                                  |
-| `npm run dev`            | Local site and API on http://localhost:5173                                                                                                                   |
-| `npm run build`          | Lambda bundle to `apps/api/dist/lambda/` and site to `apps/web/dist/`                                                                                         |
-| `npm run deploy`         | Builds the Lambda and deploys the AWS stack (asks before changing anything)                                                                                   |
-| `npm run seed`           | Writes the version record `/health` reads. `node scripts/seed.ts --remove` deletes it.                                                                        |
-| `npm run smoke`          | Checks the deployed API: health, deployed commit, CORS, and creating, opening and playing a run. `node scripts/smoke.ts --expect unavailable` before seeding. |
-| `npm run infra:validate` | Lints `infra/template.yaml` with SAM                                                                                                                          |
-| `npm run format`         | Formats source, tests and scripts                                                                                                                             |
-| `npm run roads`          | Rebuilds the road data from the stored OSRM capture. `node scripts/capture-roads.ts --fetch` captures it again (needs network access to the OSRM server).     |
+| Command                  | What it does                                                                                                                                                                                       |
+| ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `npm run check`          | Type checking, lint, unit tests and both builds. CI runs this on every push.                                                                                                                       |
+| `npm run dev`            | Local site and API on http://localhost:5173                                                                                                                                                        |
+| `npm run build`          | Lambda bundle to `apps/api/dist/lambda/` and site to `apps/web/dist/`                                                                                                                              |
+| `npm run deploy`         | Builds the Lambda and deploys the AWS stack (asks before changing anything)                                                                                                                        |
+| `npm run seed`           | Writes the version record `/health` reads. `node scripts/seed.ts --remove` deletes it.                                                                                                             |
+| `npm run smoke`          | Checks the deployed API: health, deployed commit, CORS, and creating, opening and playing a run. `node scripts/smoke.ts --expect unavailable` before seeding.                                      |
+| `npm run infra:validate` | Lints `infra/template.yaml` with SAM                                                                                                                                                               |
+| `npm run format`         | Formats source, tests and scripts                                                                                                                                                                  |
+| `npm run roads`          | Rebuilds the road data (roads, fog belts, named road stretches) from the stored OSRM capture. `node scripts/capture-roads.ts --fetch` captures it again (needs network access to the OSRM server). |
 
 ## Deploy to AWS
 
@@ -75,6 +75,7 @@ Then delete the Amplify app in the console. The table and logs are removed with 
 - `GET /runs/{id}` needs the token in the `x-run-token` header: missing is `401`, wrong is `403`, unknown or expired is `404`.
 - `POST /runs/{id}/clock` controls the simulation clock with `{ "action": "play" | "pause" | "reset", "expectedVersion": n }` or `{ "action": "speed", "speed": 1 | 5 | 10 | 30 | 60, "expectedVersion": n }`. `expectedVersion` is the `stateVersion` the browser last saw; if the run has changed since, the answer is `409 conflict` and nothing is applied. A command that changes nothing (pausing a paused clock) returns `200` without a write. A run accepts at most 400 events (`429` after that); reset starts the day again.
 - `POST /runs/{id}/events` adds simulated fog: `{ "eventId": uuid, "kind": "fog", "zoneId": "FOG-YEW", "startMinute": n, "endMinute": n, "effect": { "type": "slowdown", "speedPercent": 10-90 } | { "type": "closure" }, "expectedVersion": n }`. The client chooses `eventId`, so a retried request is applied once: the same ID with the same content returns `200` unchanged, with different content `409`. Fog never starts before the current minute. A run holds at most 20 fog events; reset clears them.
+- Recovery options are worked out in the browser with the shared engine from the run's state and `data/rates.json`; there is no API endpoint for them yet.
 - Runs expire after 24 hours. The API creates at most 200 runs per UTC day (`429 run-limit` after that) to keep a public demo inside its budget.
 - The company, stock, trucks and orders are invented and labelled so in the page; roads and distances are OSM-based (© OpenStreetMap contributors, routed by OSRM) and truck times are estimates (see [assumptions](docs/assumptions.md)). Fixtures live in `data/` and are chosen from an allowlist; the request never names a file path.
 

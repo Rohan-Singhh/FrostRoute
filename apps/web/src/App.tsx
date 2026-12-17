@@ -100,8 +100,8 @@ function RunScreen(props: {
           <h2 className="text-xl font-semibold">{run.title}</h2>
           <p className="mt-1 max-w-3xl text-sm text-slate-700">
             When winter fog slows trucks, FrostRoute shows which deliveries will
-            miss their deadlines, and by how much. Press Play, add fog, and
-            watch the orders.
+            miss their deadlines, by how much, and what each way to recover
+            would cost. Press Play, add fog, and watch the orders.
           </p>
           <p className="mt-1 text-xs text-slate-500">
             Run <code data-testid="run-id">{run.runId}</code> · expires{" "}
@@ -135,7 +135,12 @@ function RunScreen(props: {
             {props.notice}
           </p>
         )}
-        <StoryPanel run={run} live={live.snapshot} impacts={live.impacts} />
+        <StoryPanel
+          run={run}
+          live={live.snapshot}
+          impacts={live.impacts}
+          recovery={live.recovery}
+        />
         <FogPanel
           run={run}
           live={live.snapshot}

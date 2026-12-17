@@ -1,0 +1,514 @@
+{
+  "source": "Named stretches of each road and their length, from the same OSRM capture (2026-12-17): OSRM's road reference and name for each step. Used to price tolls by stretch.",
+  "capturedOn": "2026-12-17",
+  "edges": {
+    "E-A-GRN": [
+      {
+        "ref": "",
+        "name": "",
+        "metres": 2187
+      },
+      {
+        "ref": "",
+        "name": "Sarita Vihar Okhla Underpass",
+        "metres": 1214
+      },
+      {
+        "ref": "",
+        "name": "GD Birla Marg",
+        "metres": 1125
+      },
+      {
+        "ref": "",
+        "name": "Amrapali Marg",
+        "metres": 1259
+      },
+      {
+        "ref": "",
+        "name": "Okhla Barrage",
+        "metres": 1463
+      },
+      {
+        "ref": "",
+        "name": "Mahamaya Flyover",
+        "metres": 414
+      },
+      {
+        "ref": "",
+        "name": "Mahamaya Flyover Ramp",
+        "metres": 465
+      },
+      {
+        "ref": "",
+        "name": "Noida-Greater Noida Expressway",
+        "metres": 25477
+      }
+    ],
+    "E-GRN-JWR": [
+      {
+        "ref": "",
+        "name": "Yamuna Expressway",
+        "metres": 37210
+      }
+    ],
+    "E-JWR-MTR": [
+      {
+        "ref": "",
+        "name": "Yamuna Expressway",
+        "metres": 71924
+      }
+    ],
+    "E-MTR-B": [
+      {
+        "ref": "",
+        "name": "Yamuna Expressway",
+        "metres": 55747
+      },
+      {
+        "ref": "",
+        "name": "",
+        "metres": 2723
+      },
+      {
+        "ref": "NH19",
+        "name": "",
+        "metres": 2192
+      }
+    ],
+    "E-B-H": [
+      {
+        "ref": "",
+        "name": "",
+        "metres": 9180
+      },
+      {
+        "ref": "",
+        "name": "Yamuna Expressway",
+        "metres": 1487
+      },
+      {
+        "ref": "",
+        "name": "Agra - Lucknow Expressway",
+        "metres": 109896
+      }
+    ],
+    "E-H-KNJ": [
+      {
+        "ref": "",
+        "name": "Agra - Lucknow Expressway",
+        "metres": 80268
+      }
+    ],
+    "E-KNJ-LKO": [
+      {
+        "ref": "",
+        "name": "Agra - Lucknow Expressway",
+        "metres": 109298
+      },
+      {
+        "ref": "SH40",
+        "name": "",
+        "metres": 463
+      }
+    ],
+    "E-LKO-C": [
+      {
+        "ref": "SH40",
+        "name": "",
+        "metres": 3402
+      },
+      {
+        "ref": "",
+        "name": "",
+        "metres": 3342
+      },
+      {
+        "ref": "SH40",
+        "name": "Mohan Road",
+        "metres": 3930
+      },
+      {
+        "ref": "",
+        "name": "Napier Road",
+        "metres": 1159
+      },
+      {
+        "ref": "",
+        "name": "Aishbagh Road Flyover",
+        "metres": 1092
+      },
+      {
+        "ref": "",
+        "name": "Ashok Marg",
+        "metres": 1574
+      }
+    ],
+    "E-H-D": [
+      {
+        "ref": "",
+        "name": "Agra - Lucknow Expressway",
+        "metres": 2847
+      },
+      {
+        "ref": "",
+        "name": "",
+        "metres": 5396
+      },
+      {
+        "ref": "NH234",
+        "name": "",
+        "metres": 19607
+      },
+      {
+        "ref": "NH19",
+        "name": "",
+        "metres": 147156
+      },
+      {
+        "ref": "SH21",
+        "name": "",
+        "metres": 595
+      },
+      {
+        "ref": "NH34",
+        "name": "",
+        "metres": 3063
+      }
+    ],
+    "E-D-C": [
+      {
+        "ref": "",
+        "name": "",
+        "metres": 1086
+      },
+      {
+        "ref": "NH34",
+        "name": "",
+        "metres": 3082
+      },
+      {
+        "ref": "NH19; NH27",
+        "name": "Kanpur Bypass",
+        "metres": 6544
+      },
+      {
+        "ref": "NH27",
+        "name": "Kanpur-Lucknow Road",
+        "metres": 16572
+      },
+      {
+        "ref": "NH27",
+        "name": "Ramdevi Flyover",
+        "metres": 3618
+      },
+      {
+        "ref": "NE6",
+        "name": "Kanpur-Lucknow Expressway",
+        "metres": 55817
+      },
+      {
+        "ref": "",
+        "name": "Kanpur-Lucknow Road",
+        "metres": 6605
+      },
+      {
+        "ref": "",
+        "name": "Ashok Marg",
+        "metres": 1599
+      }
+    ],
+    "E-A-MBD": [
+      {
+        "ref": "",
+        "name": "",
+        "metres": 4914
+      },
+      {
+        "ref": "",
+        "name": "Sarita Vihar Okhla Underpass",
+        "metres": 1056
+      },
+      {
+        "ref": "NH44",
+        "name": "Mathura Road",
+        "metres": 4473
+      },
+      {
+        "ref": "",
+        "name": "Mahatma Gandhi Marg",
+        "metres": 3591
+      },
+      {
+        "ref": "NE3",
+        "name": "Delhi - Meerut Expressway",
+        "metres": 22956
+      },
+      {
+        "ref": "NE3",
+        "name": "Delhi-Meerut Expressway",
+        "metres": 4062
+      },
+      {
+        "ref": "NH9",
+        "name": "",
+        "metres": 27433
+      },
+      {
+        "ref": "NH9",
+        "name": "Hapur Bypass",
+        "metres": 96095
+      }
+    ],
+    "E-MBD-BLY": [
+      {
+        "ref": "",
+        "name": "",
+        "metres": 15503
+      },
+      {
+        "ref": "SH49",
+        "name": "",
+        "metres": 1517
+      },
+      {
+        "ref": "NH734",
+        "name": "",
+        "metres": 2408
+      },
+      {
+        "ref": "NH9",
+        "name": "",
+        "metres": 14952
+      },
+      {
+        "ref": "NH530",
+        "name": "",
+        "metres": 56312
+      },
+      {
+        "ref": "",
+        "name": "Rampur Road",
+        "metres": 7901
+      },
+      {
+        "ref": "",
+        "name": "Mini Bypass Road",
+        "metres": 661
+      }
+    ],
+    "E-BLY-C": [
+      {
+        "ref": "",
+        "name": "",
+        "metres": 21080
+      },
+      {
+        "ref": "",
+        "name": "Mini Bypass Road",
+        "metres": 751
+      },
+      {
+        "ref": "",
+        "name": "Rampur Road",
+        "metres": 1969
+      },
+      {
+        "ref": "SH33",
+        "name": "",
+        "metres": 1404
+      },
+      {
+        "ref": "",
+        "name": "Civil Lines Road",
+        "metres": 628
+      },
+      {
+        "ref": "NH30",
+        "name": "",
+        "metres": 226912
+      },
+      {
+        "ref": "NH30",
+        "name": "Bhitauli Flyover",
+        "metres": 1563
+      },
+      {
+        "ref": "NH30",
+        "name": "Sitapur Road",
+        "metres": 773
+      },
+      {
+        "ref": "NH30",
+        "name": "Ring Road",
+        "metres": 437
+      },
+      {
+        "ref": "",
+        "name": "Sitapur Road",
+        "metres": 3690
+      },
+      {
+        "ref": "MDR77C",
+        "name": "Kursi Road",
+        "metres": 741
+      },
+      {
+        "ref": "MDR77C",
+        "name": "University Road",
+        "metres": 1335
+      },
+      {
+        "ref": "",
+        "name": "Netaji Subash Chowk",
+        "metres": 30
+      },
+      {
+        "ref": "",
+        "name": "Mahatma Gandhi Road",
+        "metres": 1312
+      }
+    ],
+    "E-B-E": [
+      {
+        "ref": "",
+        "name": "",
+        "metres": 5743
+      },
+      {
+        "ref": "NH19",
+        "name": "",
+        "metres": 8726
+      },
+      {
+        "ref": "NH44",
+        "name": "Mahatma Gandhi Road",
+        "metres": 3429
+      },
+      {
+        "ref": "",
+        "name": "Pachkuiyan Road",
+        "metres": 551
+      },
+      {
+        "ref": "",
+        "name": "Syed Aale Nabi Road",
+        "metres": 344
+      },
+      {
+        "ref": "",
+        "name": "Sangeeta Road",
+        "metres": 341
+      },
+      {
+        "ref": "",
+        "name": "Fatehpur Sikri Road",
+        "metres": 5160
+      },
+      {
+        "ref": "",
+        "name": "Fatehpur Sikri road",
+        "metres": 2335
+      },
+      {
+        "ref": "NH21",
+        "name": "Agra Jaipur Bikaner Road",
+        "metres": 186212
+      },
+      {
+        "ref": "",
+        "name": "Bijli Ghar Road",
+        "metres": 1364
+      },
+      {
+        "ref": "",
+        "name": "A1",
+        "metres": 1106
+      },
+      {
+        "ref": "SH14; SH43",
+        "name": "",
+        "metres": 980
+      },
+      {
+        "ref": "SH1",
+        "name": "",
+        "metres": 4485
+      },
+      {
+        "ref": "SH1; SH43",
+        "name": "",
+        "metres": 489
+      },
+      {
+        "ref": "",
+        "name": "Lane 3",
+        "metres": 349
+      },
+      {
+        "ref": "NH148",
+        "name": "",
+        "metres": 1138
+      },
+      {
+        "ref": "NH21; 148",
+        "name": "Agra Jaipur Bikaner Road",
+        "metres": 21347
+      },
+      {
+        "ref": "NH21",
+        "name": "Lane 4",
+        "metres": 417
+      },
+      {
+        "ref": "",
+        "name": "Old Agra Jaipur Bikaner Road",
+        "metres": 2719
+      },
+      {
+        "ref": "",
+        "name": "Agra Jaipur Bikaner Road",
+        "metres": 1812
+      },
+      {
+        "ref": "",
+        "name": "Agra Road",
+        "metres": 827
+      },
+      {
+        "ref": "",
+        "name": "Mirza Ismail Road",
+        "metres": 1565
+      },
+      {
+        "ref": "",
+        "name": "Motidungri Marg",
+        "metres": 492
+      },
+      {
+        "ref": "",
+        "name": "Ashok Marg",
+        "metres": 1855
+      },
+      {
+        "ref": "",
+        "name": "Ajmer Road",
+        "metres": 497
+      },
+      {
+        "ref": "",
+        "name": "Acharya Shri Tulsi Setu",
+        "metres": 339
+      },
+      {
+        "ref": "",
+        "name": "Flyover",
+        "metres": 301
+      },
+      {
+        "ref": "",
+        "name": "Jacob Road",
+        "metres": 339
+      }
+    ]
+  }
+}

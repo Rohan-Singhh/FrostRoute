@@ -17,6 +17,7 @@ import capture from "../../data/osm/capture.json";
 import roads from "../../data/roads.json";
 import fogScenario from "../../data/scenarios/fog.json";
 import network from "../../data/network.json";
+import roadStretches from "../../data/road-stretches.json";
 
 /**
  * The demo corridor: Delhi to Lucknow on OSM-based roads. These tests check
@@ -73,6 +74,9 @@ describe("road data provenance", () => {
     const derived = derive(capture as unknown as Capture);
     expect(roads).toEqual(JSON.parse(JSON.stringify(derived.roads)));
     expect(fogScenario).toEqual(JSON.parse(JSON.stringify(derived.fog)));
+    expect(roadStretches).toEqual(
+      JSON.parse(JSON.stringify(derived.stretches)),
+    );
     for (const loc of network.snapshot.locations) {
       expect([loc.lng, loc.lat]).toEqual(derived.nodes.get(loc.id));
     }

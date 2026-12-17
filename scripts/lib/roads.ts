@@ -478,6 +478,10 @@ export function roadRequests(
 export function derive(capture: Capture) {
   const nodes = new Map<string, LngLat>();
   const edges: Record<string, unknown>[] = [];
+  const stretches: Record<
+    string,
+    { ref: string; name: string; metres: number }[]
+  > = {};
   const lines = new Map<string, LngLat[]>();
   const report: string[] = [];
 
@@ -546,6 +550,26 @@ export function derive(capture: Capture) {
         byClass[y] > byClass[x] ? y : x,
       );
 
+      // Named stretches (OSRM's ref and name) and their length, in driving
+      // order of first appearance. Toll is priced by stretch name.
+      const named = new Map<
+        string,
+        { ref: string; name: string; metres: number }
+      >();
+      for (const s of roadSteps) {
+        const key = stepName(s);
+        const entry = named.get(key) ?? {
+          ref: s.ref ?? "",
+          name: s.name,
+          metres: 0,
+        };
+        entry.metres += s.distance;
+        named.set(key, entry);
+      }
+      stretches[spec.id] = [...named.values()]
+        .map((x) => ({ ...x, metres: Math.round(x.metres) }))
+        .filter((x) => x.metres > 0);
+
       const full = decode(route.geometry);
       const line = simplify(full, 150).map(round5);
       line[0] = from;
@@ -606,5 +630,13 @@ export function derive(capture: Capture) {
     }),
   };
 
-  return { nodes, roads, fog, report };
+  const roadStretches = {
+    source:
+      `Named stretches of each road and their length, from the same OSRM capture (${capturedOn}): ` +
+      `OSRM's road reference and name for each step. Used to price tolls by stretch.`,
+    capturedOn,
+    edges: stretches,
+  };
+
+  return { nodes, roads, fog, stretches: roadStretches, report };
 }

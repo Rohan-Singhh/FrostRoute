@@ -3,9 +3,11 @@ import type { RunView } from "../../../packages/contracts/src/index";
 import {
   advanceTo,
   orderImpacts,
+  recoveryFor,
   simMinuteAt,
   summarizeInventory,
 } from "../../../packages/engine/src/index";
+import { RECOVERY_CONTEXT } from "./costs";
 
 /**
  * The browser's copy of the simulation. The server stores only the clock
@@ -62,6 +64,8 @@ export function useLiveState(run: RunView, minute: number) {
       snapshot: advanced.snapshot,
       inventory: summarizeInventory(advanced.snapshot),
       impacts: orderImpacts(advanced.snapshot),
+      /** Costed options for each order at risk, worked out at this minute. */
+      recovery: recoveryFor(advanced.snapshot, at, RECOVERY_CONTEXT),
       pending: advanced.events,
     };
   }, [run, minute]);

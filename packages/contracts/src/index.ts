@@ -78,3 +78,4 @@ export type ApiError = z.infer<typeof ApiErrorSchema>;
 
 // .ts extension so the Node-run scripts can import this file directly.
 export * from "./schema.ts";
+export * from "./recovery.ts";
