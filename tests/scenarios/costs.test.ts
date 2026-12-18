@@ -84,7 +84,8 @@ describe("the corridor's rate card", () => {
         expect(r.sources.length).toBeGreaterThan(0);
         for (const src of r.sources) {
           expect(src.url).toMatch(/^https:\/\//);
-          expect(src.seen).toBe("2026-12-17");
+          // Rates were read on 17 Dec 2026; the national-highway toll on 18 Dec.
+          expect(["2026-12-17", "2026-12-18"]).toContain(src.seen);
         }
       }
       expect(["sourced", "assumption", "unknown"]).toContain(r.basis);
@@ -116,6 +117,18 @@ describe("the corridor's rate card", () => {
     ).toEqual([800, 100, 1200, 1_200_000, 6000]);
   });
 
+  it("charges national highways the 2026-27 plaza fee, not the 2008 base rate", () => {
+    const nh = card.tolls!.find((t) => t.id === "national-highway")!.rate;
+    // Rs 385 at Anantram (NH-19) over its 73.325 km: Rs 5.25 a km.
+    expect(nh.paise).toBe(525);
+    expect(nh.per).toBe(1);
+    expect(nh.basis).toBe("sourced");
+    expect(nh.sources.some((x) => x.url.includes("tis.nhai.gov.in"))).toBe(
+      true,
+    );
+    expect(nh.note).toMatch(/2026-27/);
+  });
+
   it("charges diesel per km and the driver per hour, so fuel is counted once", () => {
     expect(card.distance.includes).toEqual(["fuel"]);
     expect(card.driving?.unit).toBe("hour");
@@ -131,9 +144,23 @@ describe("costed options on the corridor", () => {
     expect(recoveryFor(corridor(), 300, ctx)).toEqual([]);
   });
 
-  it("send the truck down NH19 via Kanpur when the Etawah–Kannauj stretch closes for 6 hours", () => {
+  it("wait out a 6-hour Etawah–Kannauj closure: the NH19 detour's tolls and fuel cost more than its lateness saves", () => {
     const c = hospital(300, (s) =>
       fog(s, "FOG-ELK", 300, 360, { type: "closure" }),
+    );
+    const best = recommended(c);
+    expect(best.strategy).toBe("wait");
+    const detour = c.options.find((o) => o.strategy === "detour")!;
+    // The detour arrives earlier but costs more in all.
+    expect(detour.arrivals[0]!.minutesLate).toBeLessThan(
+      best.arrivals[0]!.minutesLate,
+    );
+    expect(detour.totalPaise).toBeGreaterThan(best.totalPaise);
+  });
+
+  it("send the truck down NH19 via Kanpur when the Etawah–Kannauj stretch closes for 7 hours", () => {
+    const c = hospital(300, (s) =>
+      fog(s, "FOG-ELK", 300, 420, { type: "closure" }),
     );
     const best = recommended(c);
     expect(best.strategy).toBe("detour");

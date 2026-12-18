@@ -177,7 +177,7 @@
         "seen": "2026-12-17"
       }
     ],
-    "note": "Rs 60 a carton to bring the same units back to the supplying warehouse by full truck from the NCR: a published Gurgaon to Lucknow 7 t full-truck rate of about Rs 34,600 over the 583 cartons of 12 kg it carries.",
+    "note": "Rs 60 a carton to bring the same number of cartons back to the supplying warehouse by full truck from the NCR: a published Gurgaon to Lucknow 7 t full-truck rate of about Rs 34,600 over the 583 cartons of 12 kg it carries.",
     "rounding": "Per carton, to the paisa.",
     "free": 0,
     "capPaise": null
@@ -254,17 +254,37 @@
       "rate": {
         "label": "Toll, other national highways and expressways",
         "unit": "km",
-        "paise": 220,
+        "paise": 525,
         "per": 1,
         "basis": "sourced",
         "sources": [
+          {
+            "title": "Anantram toll plaza, NH-19 Etawah–Chakeri (Kanpur): Rs 385 single journey for a 2-axle bus or truck from 1 Apr 2026, tollable length 73.325 km, Goodreturns",
+            "url": "https://www.goodreturns.in/anantram-toll-plaza-tp688.html",
+            "seen": "2026-12-18"
+          },
+          {
+            "title": "Toll plaza information, Anantram (Bus/Truck Rs 385 single), datais.info",
+            "url": "https://datais.info/TollInformation/India/Fastag/Uttar-Pradesh/TollBooth-Anantram.html",
+            "seen": "2026-12-18"
+          },
+          {
+            "title": "Toll plaza information, Anantram (Rs 365 for a bus or truck, fee effective 3 Jun 2024), NHAI Toll Information System",
+            "url": "https://tis.nhai.gov.in/TollInformation?TollPlazaID=44",
+            "seen": "2026-12-18"
+          },
+          {
+            "title": "Vehicle-wise base rate of fee per km on national highways during 2024-25 (Rajya Sabha answer), Open Government Data Platform India",
+            "url": "https://www.data.gov.in/resource/vehicle-wise-details-base-rate-fee-kilo-meter-km-national-highways-during-2024-25",
+            "seen": "2026-12-18"
+          },
           {
             "title": "National Highways Fee (Determination of Rates and Collection) Rules, 2008, LegitQuest",
             "url": "https://www.legitquest.com/act/national-highways-fee-determination-of-rates-and-collection-rules-2008/9b4c",
             "seen": "2026-12-17"
           }
         ],
-        "note": "Rs 2.20 a km, the 2008 statutory base rate for a bus or truck (2 axles), applied to every stretch with an NH or NE route number. Rates are revised every April, so this 2008 base understates today's plaza rates. Charged by distance; the real toll is collected at plazas.",
+        "note": "Rs 5.25 a km for a 2-axle bus or truck in 2026-27, worked out from one plaza: Rs 385 for one journey through the Anantram plaza on NH-19 (Etawah to Kanpur, on the demo corridor) from 1 Apr 2026, as listed by two FASTag information sites, divided by its 73.325 km tollable length. Not from an NHAI notice for 2026-27. A check: NHAI's page for the same plaza showed Rs 365 for 2024-25 (Rs 4.98 a km), and the 2024-25 base rate given in Parliament is Rs 4.96 a km; the NH Fee Rules 2008 started at Rs 2.20 a km and are revised every 1 April. Applied to every stretch with an NH or NE route number at the four-lane rate, so two-lane stretches (charged at 60%) are overstated and bridges and bypasses (charged more) understated. Plaza figures read from search results. Charged by distance; the real toll is collected at plazas.",
         "rounding": "Per metre driven (pro rata), rounded to the nearest paisa.",
         "free": 0,
         "capPaise": null

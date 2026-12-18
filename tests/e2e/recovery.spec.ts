@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { approvePicked, expectStep, startDay, startRun, tap } from "./flow";
 
 /**
  * The demo from a visitor's side, in a real browser: start a run, add winter
@@ -7,16 +8,9 @@ import { expect, test, type Page } from "@playwright/test";
  * it delivered. And a truck breakdown, recovered by a relief truck.
  */
 
-async function startRun(page: Page) {
-  await page.goto("/");
-  await page.getByTestId("start-run").click();
-  await expect(page.getByTestId("steps")).toHaveAttribute("data-step", "2");
-}
-
+/** After Approve the clock plays on by itself until the delivery is in. */
 async function watchDelivered(page: Page) {
   await expect(page.getByTestId("track-banner")).toBeVisible();
-  const ff = page.getByTestId("fast-forward");
-  if (await ff.isVisible()) await ff.click();
   await expect(page.getByTestId("track-banner")).toHaveAttribute(
     "data-delivered",
     "true",
@@ -28,16 +22,20 @@ test("fog, compare, a refused stale plan, approve and watch it delivered", async
   page,
 }) => {
   await startRun(page);
-  // Agra–Etawah is closed by fog for 6 hours by default.
+  // The day opens on the fog preset: Agra–Etawah closed by fog for 6 hours.
+  await expect(page.getByTestId("preset-fog")).toHaveAttribute(
+    "data-picked",
+    "true",
+  );
   await expect(page.getByTestId("belt-FOG-AGE")).toHaveAttribute(
     "data-picked",
     "true",
   );
-  await page.getByTestId("start-day").click();
+  await startDay(page);
   await expect(page.getByTestId("at-risk")).toContainText("late");
   await expect(page.getByTestId("kpis")).toContainText("Cartons at risk");
 
-  await page.getByTestId("open-plans").click();
+  await tap(page.getByTestId("open-plans"));
   await expect(page.getByTestId("clock-paused")).toBeVisible();
   const first = page.locator("[data-option][data-selected=true]");
   await expect(first).toContainText("Meets the deadline");
@@ -47,24 +45,21 @@ test("fog, compare, a refused stale plan, approve and watch it delivered", async
   );
 
   // Another order takes the stock the plan needs: approving it is refused.
-  // The bottom bar stays on screen: bring each control to the middle first.
-  const tap = async (testId: string, inner?: string) => {
-    const el = inner
-      ? page.getByTestId(testId).locator(inner)
-      : page.getByTestId(testId);
-    await el.evaluate((e) => e.scrollIntoView({ block: "center" }));
-    await el.click();
-  };
-  await tap("technical-details", ":scope > summary");
-  await tap("competing-order");
-  await page.getByTestId("approve-plan").click();
+  await tap(page.getByTestId("technical-details").locator(":scope > summary"));
+  await tap(page.getByTestId("competing-order"));
+  await tap(page.getByTestId("approve-plan"));
   await expect(page.getByTestId("approval-refused")).toContainText(
     "no longer possible",
   );
 
-  // Approve the fresh first choice and watch it happen.
-  await page.getByTestId("approve-plan").click();
-  await expect(page.getByTestId("steps")).toHaveAttribute("data-step", "5");
+  // Fresh plans, nothing chosen: pick one (every fresh plan may be late, so
+  // accept the missed deadline when asked), approve it and watch it happen.
+  await expect(page.locator("[data-option][data-selected=true]")).toHaveCount(
+    0,
+  );
+  await tap(page.locator("[data-option]").first());
+  await approvePicked(page);
+  await expectStep(page, 5);
   await expect(page.getByTestId("next-steps")).toContainText("You approved");
   await watchDelivered(page);
 
@@ -78,23 +73,27 @@ test("fog, compare, a refused stale plan, approve and watch it delivered", async
 
 test("a breakdown recovered by a relief truck", async ({ page }) => {
   await startRun(page);
-  await page.getByTestId("belt-FOG-AGE").locator("label").click();
-  await page.getByTestId("breakdown").locator("label").click();
-  await page
-    .getByTestId("breakdown-place")
-    .getByRole("button", { name: /Jewar/ })
-    .click();
-  await page.getByTestId("start-day").click();
+  await tap(page.getByTestId("preset-breakdown"));
+  await expect(page.getByTestId("weather-summary")).toContainText(
+    "Truck 1: tyre burst at Jewar",
+  );
+  await startDay(page);
+  // The clock plays to the breakdown and stops there for the decision.
+  await expect(page.getByTestId("decision-banner")).toHaveText(
+    "Decision needed at 06:33",
+  );
   await expect(page.getByTestId("at-risk")).toContainText(
-    "broke down at Jewar",
+    "Truck 1 stopped at Jewar: tyre burst",
   );
 
-  await page.getByTestId("open-plans").click();
+  await tap(page.getByTestId("open-plans"));
   const more = page.locator("details", { hasText: "more option" });
-  if (await more.count()) await more.locator("summary").click();
-  await page.getByTestId("plan-row-rescue").first().click();
+  if (await more.count()) await tap(more.locator("summary"));
+  await tap(page.getByTestId("plan-row-rescue").first());
   await expect(page.getByTestId("plan-stops")).toContainText("sets off empty");
-  await page.getByTestId("approve-plan").click();
+  // The relief truck arrives after 16:30: approving it needs the tick.
+  await approvePicked(page);
+  await expectStep(page, 5);
   await expect(page.getByTestId("next-steps")).toContainText(
     "moved across by hand",
   );
