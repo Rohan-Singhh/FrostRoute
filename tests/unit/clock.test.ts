@@ -5,7 +5,11 @@ import {
   RunViewSchema,
   type RunView,
 } from "../../packages/contracts/src/index";
-import { arrivalMinutes, simMinuteAt } from "../../packages/engine/src/index";
+import {
+  arrivalMinutes,
+  clockMoving,
+  simMinuteAt,
+} from "../../packages/engine/src/index";
 import { createApi, type Logger } from "../../apps/api/src/app";
 import { loadFixture } from "../../apps/api/src/fixtures";
 import { MemoryRunRepo } from "../../apps/api/src/storage/runRepo";
@@ -212,6 +216,29 @@ describe("POST /runs/{id}/clock", () => {
     expect(t.view().stateVersion).toBe(2);
     await t.command({ action: "speed", speed: 10 });
     expect(t.view().stateVersion).toBe(2);
+  });
+
+  it("plays until a minute and stops there exactly, then plays on when asked", async () => {
+    const t = await setup();
+    await t.command({ action: "speed", speed: 60 });
+    await t.command({ action: "play", untilMinute: 93 });
+    t.wait(30); // 30 s at 60 min/s would be minute 1800
+    const held = (await t.read()).clock;
+    expect(simMinuteAt(held, t.nowMs())).toBe(93);
+    expect(clockMoving(held, t.nowMs())).toBe(false);
+    // The same stop again changes nothing; a later stop moves on from 93.
+    const v = t.view().stateVersion;
+    await t.command({ action: "play", untilMinute: 93 });
+    expect(t.view().stateVersion).toBe(v);
+    await t.command({ action: "play", untilMinute: 120 });
+    t.wait(10);
+    expect(simMinuteAt((await t.read()).clock, t.nowMs())).toBe(120);
+    // Pause rests there and forgets the stop; play then runs freely.
+    await t.command({ action: "pause" });
+    expect((await t.read()).clock.untilMinute).toBeUndefined();
+    await t.command({ action: "play" });
+    t.wait(1);
+    expect(simMinuteAt((await t.read()).clock, t.nowMs())).toBe(180);
   });
 
   it("stops at the end of the day and refuses to play past it", async () => {

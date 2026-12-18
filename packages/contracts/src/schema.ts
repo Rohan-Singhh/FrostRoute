@@ -428,6 +428,12 @@ export const ClockSchema = z
     anchorAt: z.iso.datetime(),
     speed,
     running: z.boolean(),
+    /**
+     * Set by "play until": the clock stops by itself at this minute, so a
+     * guided demo halts exactly at a decision or a delivery. The run stays
+     * marked running; it simply reads no later than this.
+     */
+    untilMinute: z.number().min(0).max(HORIZON_MINUTE).optional(),
   })
   .strict();
 export type Clock = z.infer<typeof ClockSchema>;
@@ -478,7 +484,15 @@ export type RunEvent = z.infer<typeof RunEventSchema>;
 export const ClockCommandSchema = z.discriminatedUnion("action", [
   z
     .object({
-      action: z.enum(["play", "pause", "reset"]),
+      action: z.literal("play"),
+      /** Stop by itself at this minute (after the current one). */
+      untilMinute: z.number().int().min(1).max(HORIZON_MINUTE).optional(),
+      expectedVersion: positive,
+    })
+    .strict(),
+  z
+    .object({
+      action: z.enum(["pause", "reset"]),
       expectedVersion: positive,
     })
     .strict(),

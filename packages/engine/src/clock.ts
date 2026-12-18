@@ -12,8 +12,19 @@ export function simMinuteAt(clock: Clock, nowMs: number): number {
   );
   return Math.min(
     HORIZON_MINUTE,
+    clock.untilMinute ?? HORIZON_MINUTE,
     clock.anchorMinute + elapsedSeconds * clock.speed,
   );
+}
+
+/**
+ * Is the clock moving at a wall-clock time? False when paused, at the end of
+ * the day, or once it has reached the minute it was told to play until.
+ */
+export function clockMoving(clock: Clock, nowMs: number): boolean {
+  if (!clock.running) return false;
+  const minute = simMinuteAt(clock, nowMs);
+  return minute < Math.min(HORIZON_MINUTE, clock.untilMinute ?? HORIZON_MINUTE);
 }
 
 /** Rounds to a millisecond-scale precision so stored anchors stay readable. */

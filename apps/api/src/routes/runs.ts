@@ -31,6 +31,7 @@ import {
 import {
   advanceTo,
   edgesInZone,
+  clockMoving,
   roundMinute,
   routeTimeline,
   simMinuteAt,
@@ -267,7 +268,7 @@ export async function clockCommand(
     return error(
       400,
       "bad-request",
-      'Send {"action": "play" | "pause" | "reset", "expectedVersion": n} or {"action": "speed", "speed": n, "expectedVersion": n}',
+      'Send {"action": "play", "untilMinute"?: m, "expectedVersion": n}, {"action": "pause" | "reset", "expectedVersion": n} or {"action": "speed", "speed": n, "expectedVersion": n}',
     );
   }
   const opened = await openRun(deps, req, runId, error);
@@ -357,7 +358,12 @@ export function applyCommand(
       meta: {
         ...meta,
         stateVersion: meta.stateVersion + 1,
-        clock: { ...meta.clock, anchorMinute: 0, anchorAt: at, running: false },
+        clock: {
+          anchorMinute: 0,
+          anchorAt: at,
+          speed: meta.clock.speed,
+          running: false,
+        },
         settledMinute: 0,
         eventSeq: seq,
       },
@@ -369,11 +375,23 @@ export function applyCommand(
 
   const clock = { ...meta.clock };
   if (command.action === "play") {
-    if (clock.running || minute >= HORIZON_MINUTE) return null;
+    if (minute >= HORIZON_MINUTE) return null;
+    // A stop already reached (or passed) asks for nothing.
+    if (command.untilMinute !== undefined && command.untilMinute <= minute) {
+      return null;
+    }
+    const until = command.untilMinute;
+    // Already moving towards the same stop: nothing to change.
+    if (clockMoving(clock, now.getTime()) && clock.untilMinute === until) {
+      return null;
+    }
     clock.running = true;
+    if (until === undefined) delete clock.untilMinute;
+    else clock.untilMinute = until;
   } else if (command.action === "pause") {
     if (!clock.running) return null;
     clock.running = false;
+    delete clock.untilMinute;
   } else if ("speed" in command) {
     if (clock.speed === command.speed) return null;
     clock.speed = command.speed;
