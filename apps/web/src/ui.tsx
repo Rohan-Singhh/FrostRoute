@@ -123,7 +123,7 @@ export function Logo() {
 /** The five steps, in order. The bar shows where you are; it is not a menu. */
 export const STEPS = [
   "Start",
-  "Choose the fog",
+  "Choose the day",
   "See the situation",
   "Choose a fix",
   "Track delivery",
@@ -201,15 +201,22 @@ export const bigButton = (tone: "ink" | "red" | "green" = "ink") =>
         : "bg-ink hover:bg-slate-800"
   }`;
 
-/** One quiet fold at the bottom of a screen for everything a judge may want to check. */
+/**
+ * One quiet fold at the bottom of a screen for anyone who wants to check the
+ * workings: data sources, receipts, request IDs, ranking rules, event log.
+ */
 export function TechDetails(props: { children: ReactNode }) {
   return (
     <details className="mt-8" data-testid="technical-details">
       <summary className="cursor-pointer text-sm text-slate-500">
-        Technical details for judges: data sources, receipts, request IDs,
-        ranking rules, event log
+        How this works
       </summary>
-      <div className="mt-4 grid min-w-0 gap-4">{props.children}</div>
+      <div className="mt-4 grid min-w-0 gap-4">
+        <p className="text-sm text-slate-600" data-testid="carton-definition">
+          1 carton = one pack of 10 thermal blankets, 12 kg, 60 L.
+        </p>
+        {props.children}
+      </div>
     </details>
   );
 }

@@ -4,7 +4,13 @@ import type {
   Rate,
   RateCard,
 } from "../../../../packages/contracts/src/index";
-import { BASIS_LABEL, cardRates, lineDetail, money } from "../costs";
+import {
+  BASIS_LABEL,
+  cardRates,
+  lineDetail,
+  money,
+  rateInputs,
+} from "../costs";
 
 const BASIS_TONE: Record<Rate["basis"], string> = {
   sourced: "bg-emerald-100 text-emerald-800",
@@ -14,10 +20,22 @@ const BASIS_TONE: Record<Rate["basis"], string> = {
   test: "bg-slate-100 text-slate-700",
 };
 
+/** "Published figure" or "Assumption", coloured by how far to trust it. */
+function BasisTag(props: { basis: Rate["basis"] }) {
+  return (
+    <span
+      className={`rounded px-1.5 py-0.5 font-medium whitespace-nowrap ${BASIS_TONE[props.basis]}`}
+    >
+      {BASIS_LABEL[props.basis]}
+    </span>
+  );
+}
+
 /**
  * One plan's extra cost, line by line: what is counted, quantity × rate =
- * amount, and where each rate comes from. Unknown rates stay unknown: they
- * are listed, never guessed, and the total says so.
+ * amount, and each input behind the rate, marked published or assumed.
+ * Unknown rates stay unknown: they are listed, never guessed, and the total
+ * says so.
  */
 export function CostBreakdown(props: {
   lines: CostLine[];
@@ -78,44 +96,44 @@ export function CostBreakdown(props: {
                     ` = ${money(Math.abs(l.amountPaise))}`}
                 </p>
               )}
-              <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-slate-500">
-                {late ? (
-                  <>
-                    <span
-                      className={`rounded px-1.5 py-0.5 font-medium ${BASIS_TONE.contract}`}
+              {late ? (
+                <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-slate-500">
+                  <BasisTag basis="contract" />
+                  <span>
+                    In {customerOf(l.rateKey.slice("late-penalty:".length))}
+                    &apos;s order: {card.latePenalty.note}
+                  </span>
+                </p>
+              ) : rate ? (
+                <ul className="mt-1 grid gap-1 text-sm text-slate-500">
+                  {rateInputs(l.rateKey, rate).map((input, i) => (
+                    <li
+                      key={input.text}
+                      className="flex flex-wrap items-center gap-x-2 gap-y-1"
+                      data-testid="cost-input"
+                      data-basis={input.basis}
                     >
-                      {BASIS_LABEL.contract}
-                    </span>
-                    <span>
-                      In {customerOf(l.rateKey.slice("late-penalty:".length))}
-                      &apos;s order: {card.latePenalty.note}
-                    </span>
-                  </>
-                ) : rate ? (
-                  <>
-                    <span
-                      className={`rounded px-1.5 py-0.5 font-medium ${BASIS_TONE[rate.basis]}`}
-                    >
-                      {BASIS_LABEL[rate.basis]}
-                    </span>
-                    {rate.sources[0] ? (
-                      <a
-                        href={rate.sources[0].url}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="text-sky-700 underline [overflow-wrap:anywhere]"
-                      >
-                        {rate.sources[0].title}
-                      </a>
-                    ) : l.amountPaise === null ? null : (
-                      <span>{rate.note}</span>
-                    )}
-                    {rate.sources.length > 1 && (
-                      <span>+{rate.sources.length - 1} more</span>
-                    )}
-                  </>
-                ) : null}
-              </p>
+                      <BasisTag basis={input.basis} />
+                      <span className="text-slate-700">{input.text}</span>
+                      {input.source ? (
+                        <a
+                          href={input.source.url}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="text-sky-700 underline [overflow-wrap:anywhere]"
+                        >
+                          {input.source.title}
+                        </a>
+                      ) : i === 0 && !rate.sources.length ? (
+                        <span>{rate.note}</span>
+                      ) : null}
+                      {input.source && input.more > 0 && (
+                        <span>+{input.more} more</span>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
             </li>
           );
         })}

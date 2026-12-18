@@ -3,7 +3,6 @@ import {
   MAX_PENALTY_PAISE_PER_HOUR,
   type ApprovalReceipt,
   type NetworkSnapshot,
-  type OrderPlans,
   type PenaltyOverride,
   type PlanProposal,
 } from "../../../../packages/contracts/src/index";
@@ -30,27 +29,11 @@ export interface DecisionState {
   refused: (RefusedAttempt & { freshMinute: number | null }) | null;
 }
 
-/** Units a simulated competing order takes at a warehouse, for the conflict demo. */
+/** Cartons a simulated competing order takes at a warehouse, for the conflict demo. */
 export interface CompetingTake {
   warehouseId: string;
   skuId: string;
   units: number;
-}
-
-/**
- * The plan to show first: the earliest-arriving plan that keeps every
- * deadline, when there is one, else the engine's recommendation. Ranking
- * itself is unchanged; this only picks which row opens.
- */
-export function firstToShow(c: OrderPlans["comparison"]): string | null {
-  const onTime = c.options
-    .filter((o) => o.feasible && o.arrivals.every((a) => a.minutesLate === 0))
-    .sort(
-      (a, b) =>
-        Math.max(...a.arrivals.map((x) => x.eta)) -
-        Math.max(...b.arrivals.map((x) => x.eta)),
-    );
-  return onTime[0]?.id ?? c.recommendedId ?? null;
 }
 
 /** "What if lateness cost more?": a comparison-only late penalty per order. */

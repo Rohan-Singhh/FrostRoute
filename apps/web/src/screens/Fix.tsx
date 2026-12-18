@@ -5,17 +5,26 @@ import type {
   PenaltyOverride,
   RecoveryOption,
 } from "../../../../packages/contracts/src/index";
-import { RECOVERY_CONTEXT, duration, money } from "../costs";
+import { penalty } from "../../../../packages/engine/src/index";
+import {
+  RECOVERY_CONTEXT,
+  duration,
+  money,
+  type PenaltyFor,
+  versusWaiting,
+  waitingNote,
+  wholeRupees,
+} from "../costs";
 import { CostBreakdown } from "../panels/CostBreakdown";
 import { clockAt } from "../format";
-import {
-  firstToShow,
-  type CompetingTake,
-  type DecisionState,
-  type PlanSelection,
-  type PlansState,
+import type {
+  CompetingTake,
+  DecisionState,
+  PlanSelection,
+  PlansState,
 } from "../panels/PlanCompare";
-import { proposalStatus, stockTaken, stopText } from "../plans";
+import { proposalStatus, stockTaken, stopText, waitWords } from "../plans";
+import { firstChoice, needsLateAcceptance } from "../policy";
 import { ActionBar, Badge, bigButton } from "../ui";
 
 const ICONS: Record<RecoveryOption["strategy"], ReactNode> = {
@@ -55,9 +64,7 @@ export function plainTitle(s: NetworkSnapshot, o: RecoveryOption): string {
   const truck = (id: string) => s.vehicles.find((v) => v.id === id)?.name ?? id;
   switch (o.strategy) {
     case "wait":
-      return /repaired/.test(o.title)
-        ? "Wait for the repair"
-        : "Wait for the road to open";
+      return waitWords(o.title);
     case "detour":
       return "Take another road";
     case "substitute":
@@ -84,30 +91,45 @@ const worst = (o: RecoveryOption) =>
 const lastEta = (o: RecoveryOption) =>
   Math.max(...o.arrivals.map((a) => a.eta));
 
-/** The options to show: possible ones, the deadline-keeping first, then by rank. */
-function ordered(c: OrderPlans["comparison"]): RecoveryOption[] {
-  const first = firstToShow(c);
+/** The options to show: possible ones, the policy's first choice first, then by rank. */
+function ordered(
+  c: OrderPlans["comparison"],
+  first: string | null,
+): RecoveryOption[] {
   return c.options
     .filter((o) => o.feasible)
     .sort((a, b) => Number(b.id === first) - Number(a.id === first));
 }
 
+/**
+ * One plan, short: arrival, the deadline result, the extra cost against
+ * waiting, and one line of what changes. The workings sit in the fold below.
+ */
 function OptionCard(props: {
   s: NetworkSnapshot;
   o: RecoveryOption;
   picked: boolean;
-  cheapest: boolean;
+  /** The policy's badge when this is its first choice. */
+  badge: string | null;
+  /** The waiting plan, when it is possible: what every cost is set against. */
+  wait: RecoveryOption | null;
+  orderId: string;
+  penaltyFor: PenaltyFor;
   at: (m: number) => string;
   onPick: () => void;
 }) {
   const { o, picked } = props;
   const late = worst(o);
+  const against =
+    props.wait && o.id === props.wait.id
+      ? waitingNote(o, props.orderId, props.penaltyFor)
+      : versusWaiting(o, props.wait, props.orderId, props.penaltyFor);
   return (
     <button
       type="button"
       aria-pressed={picked}
       onClick={props.onPick}
-      className={`block w-full cursor-pointer rounded-2xl px-4.5 py-4 text-left ${
+      className={`block w-full cursor-pointer rounded-2xl px-4 py-3 text-left ${
         picked
           ? "border-[3px] border-emerald-600 bg-emerald-50"
           : "border border-line bg-white hover:border-slate-300"
@@ -121,13 +143,14 @@ function OptionCard(props: {
           <Icon strategy={o.strategy} />
         </span>
         <span className="min-w-0 flex-1">
-          <span className="block text-base font-bold">
+          <span className="block text-base leading-snug font-bold">
             {plainTitle(props.s, o)}
           </span>
-          <span className="mt-1 flex flex-wrap gap-1">
-            {late === 0 && <Badge tone="ok">Meets the deadline</Badge>}
-            {props.cheapest && <Badge tone="info">Lowest cost</Badge>}
-          </span>
+          {props.badge && (
+            <span className="mt-1 flex" data-testid="first-choice-badge">
+              <Badge tone="ok">{props.badge}</Badge>
+            </span>
+          )}
         </span>
         <span
           className={`flex size-7 flex-none items-center justify-center rounded-full text-sm text-white ${
@@ -138,35 +161,50 @@ function OptionCard(props: {
           {picked ? "✓" : ""}
         </span>
       </span>
-      <span className="mt-1 block pl-[38px] text-sm text-slate-600">
+      <span
+        className="mt-1 line-clamp-2 pl-[38px] text-sm text-slate-600"
+        title={o.title}
+        data-testid="plan-change"
+      >
         {o.title}
       </span>
-      <span className="mt-3 grid grid-cols-2 gap-3 pl-[38px]">
-        <span>
+      <span className="mt-2 flex items-end justify-between gap-3 pl-[38px]">
+        <span className="min-w-0">
           <span className="block text-[11px] text-slate-500">Arrives</span>
-          <span className="font-display block text-2xl leading-tight font-bold">
-            {props.at(lastEta(o)).replace(/ .*$/, "")}
-          </span>
-          <span
-            className={`text-[13px] font-bold ${late ? "text-rose-700" : "text-emerald-700"}`}
-          >
-            {late ? `${duration(late)} late` : "✓ On time"}
+          <span className="flex flex-wrap items-baseline gap-x-2">
+            <span className="font-display text-xl leading-tight font-bold">
+              {props.at(lastEta(o)).replace(/ .*$/, "")}
+            </span>
+            <span
+              className={`text-[13px] font-bold ${late ? "text-rose-700" : "text-emerald-700"}`}
+            >
+              {late ? `${duration(late)} late` : "✓ Meets the deadline"}
+            </span>
           </span>
         </span>
-        <span>
+        <span className="flex-none text-right">
           <span className="block text-[11px] text-slate-500">Extra cost</span>
-          <span className="font-display block text-2xl leading-tight font-bold">
-            {money(o.totalPaise)}
-          </span>
-          <span className="text-sm text-slate-500">
-            {o.partial
-              ? "+ costs not priced yet"
-              : o.totalPaise < 0
-                ? "saves money"
-                : "\u00a0"}
+          <span
+            className="font-display block text-xl leading-tight font-bold"
+            data-testid="plan-extra-cost"
+          >
+            {wholeRupees(o.totalPaise)}
           </span>
         </span>
       </span>
+      {o.partial && (
+        <span className="block pl-[38px] text-[13px] text-amber-700">
+          + costs not priced yet
+        </span>
+      )}
+      {against && (
+        <span
+          className="mt-1.5 block pl-[38px] text-[13px] text-slate-600"
+          data-testid="plan-vs-waiting"
+        >
+          {against}
+        </span>
+      )}
     </button>
   );
 }
@@ -198,22 +236,72 @@ export function Fix(props: {
   const at = (m: number) => clockAt(m, props.clockStartLabel);
   const hhmm = (m: number) => at(m).replace(/ .*$/, "");
   const p = state.proposal;
-  const [accepted, setAccepted] = useState<string[]>([]);
+  // Acceptances belong to the option (in this set of options) they were
+  // ticked for, and are cleared whenever another option is picked.
+  const [accepted, setAccepted] = useState<{
+    planId: string;
+    optionId: string;
+    orderIds: string[];
+    late: boolean;
+  } | null>(null);
   const plans =
     p?.orders.find((o) => o.comparison.orderId === props.selected?.orderId) ??
     p?.orders[0];
   const c = plans?.comparison;
-  const options = c ? ordered(c) : [];
+  const choice = c ? firstChoice(s, c, props.clockStartLabel) : null;
+  const options = c ? ordered(c, choice?.optionId ?? null) : [];
   const ruledOut = c ? c.options.filter((o) => !o.feasible) : [];
   const option = c?.options.find((o) => o.id === props.selected?.optionId);
+  const wait = c?.options.find((o) => o.id === plans?.baselineId) ?? null;
   const order = s.orders.find((o) => o.id === c?.orderId);
   const customer =
     s.locations.find((l) => l.id === order?.customerId)?.name ?? "The customer";
+  // The whole late penalty for this order, at the rate these plans used.
+  const perHour =
+    p?.penalties.find((x) => x.orderId === order?.id)?.paisePerHour ??
+    order?.latePenaltyPaisePerHour ??
+    0;
+  const penaltyFor: PenaltyFor = (late) =>
+    penalty(RECOVERY_CONTEXT.rates, perHour, late);
   const status = p ? proposalStatus(p, props.stateVersion, Date.now()) : null;
   const stops =
     plans?.stops.find((x) => x.optionId === option?.id)?.stops ?? [];
+  const mine =
+    accepted?.optionId === option?.id && accepted?.planId === p?.planId
+      ? accepted
+      : null;
+  const acceptedIds = mine?.orderIds ?? [];
   const needs = option?.approvals ?? [];
-  const ready = needs.every((a) => accepted.includes(a.orderId));
+  const lateNeeded = !!(c && option && needsLateAcceptance(s, c, option));
+  const lateOk = !lateNeeded || !!mine?.late;
+  const ready = needs.every((a) => acceptedIds.includes(a.orderId)) && lateOk;
+  const accept = (change: { orderIds?: string[]; late?: boolean }) =>
+    option &&
+    p &&
+    setAccepted({
+      planId: p.planId,
+      optionId: option.id,
+      orderIds: change.orderIds ?? acceptedIds,
+      late: change.late ?? !!mine?.late,
+    });
+  const card = (o: RecoveryOption) =>
+    c && (
+      <OptionCard
+        key={o.id}
+        s={s}
+        o={o}
+        picked={o.id === option?.id}
+        badge={o.id === choice?.optionId ? choice.badge : null}
+        wait={wait}
+        orderId={c.orderId}
+        penaltyFor={penaltyFor}
+        at={at}
+        onPick={() => {
+          if (o.id !== option?.id) setAccepted(null);
+          props.onSelect({ orderId: c.orderId, optionId: o.id });
+        }}
+      />
+    );
   const whatIf = (p?.penalties.length ?? 0) > 0;
   const busy = decision.busy || props.runBusy;
 
@@ -237,7 +325,8 @@ export function Fix(props: {
             </p>
             {props.map}
           </div>
-          <aside className="flex min-w-0 flex-[1_1_360px] flex-col gap-3 lg:max-w-[460px]">
+          {/* On a narrow screen the choice comes first and the map follows. */}
+          <aside className="flex min-w-0 flex-[1_1_360px] flex-col gap-3 max-[999px]:order-first lg:max-w-[460px]">
             <div className="flex items-center justify-between">
               <button
                 type="button"
@@ -266,8 +355,10 @@ export function Fix(props: {
                 </p>
                 <p className="mt-1">
                   {decision.refused.reasons[0]?.message ??
-                    decision.refused.message}{" "}
-                  The options below are updated.
+                    decision.refused.message}
+                </p>
+                <p className="mt-2 font-semibold" data-testid="choose-again">
+                  The options changed: choose again.
                 </p>
               </div>
             )}
@@ -289,8 +380,7 @@ export function Fix(props: {
             {c && order && (
               <p className="text-slate-600">
                 {customer} needs {order.quantity} cartons by{" "}
-                <b className="text-ink">{hhmm(order.deadlineMinute)}</b>. Tap an
-                option to see it on the map.
+                <b className="text-ink">{hhmm(order.deadlineMinute)}</b>.
               </p>
             )}
             {c && props.paused && (
@@ -302,6 +392,29 @@ export function Fix(props: {
                 choose. It runs again when you approve.
               </p>
             )}
+            {choice &&
+              (choice.noneOnTime ? (
+                <div
+                  role="alert"
+                  className="rounded-2xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-900"
+                  data-testid="none-on-time"
+                >
+                  <p className="font-semibold" data-testid="policy-rule">
+                    {choice.rule}
+                  </p>
+                  <p className="mt-1">
+                    The late options are listed below. Approving one needs you
+                    to accept the missed deadline.
+                  </p>
+                </div>
+              ) : (
+                <p
+                  className="text-sm font-semibold text-slate-700"
+                  data-testid="policy-rule"
+                >
+                  {choice.rule}
+                </p>
+              ))}
             {p && p.orders.length > 1 && (
               <div className="flex flex-wrap gap-2">
                 {p.orders.map((o) => {
@@ -312,7 +425,11 @@ export function Fix(props: {
                         s.orders.find((x) => x.id === o.comparison.orderId)
                           ?.customerId,
                     )?.name ?? o.comparison.orderId;
-                  const first = firstToShow(o.comparison);
+                  const first = firstChoice(
+                    s,
+                    o.comparison,
+                    props.clockStartLabel,
+                  ).optionId;
                   return (
                     <button
                       key={o.comparison.orderId}
@@ -322,13 +439,15 @@ export function Fix(props: {
                           ? "bg-ink text-white"
                           : "border border-slate-300 bg-white"
                       }`}
-                      onClick={() =>
-                        first &&
+                      onClick={() => {
+                        setAccepted(null);
+                        // No first choice (every plan late): open the order
+                        // with nothing picked, so dispatch chooses.
                         props.onSelect({
                           orderId: o.comparison.orderId,
-                          optionId: first,
-                        })
-                      }
+                          optionId: first ?? "",
+                        });
+                      }}
                     >
                       {name}
                     </button>
@@ -349,21 +468,7 @@ export function Fix(props: {
                 </ul>
               </div>
             )}
-            {c &&
-              options.slice(0, 3).map((o) => (
-                <OptionCard
-                  key={o.id}
-                  s={s}
-                  o={o}
-                  picked={o.id === option?.id}
-                  cheapest={o.id === c.recommendedId}
-                  at={at}
-                  onPick={() => {
-                    setAccepted([]);
-                    props.onSelect({ orderId: c.orderId, optionId: o.id });
-                  }}
-                />
-              ))}
+            {c && options.slice(0, 3).map(card)}
             {c && options.length > 3 && (
               <details className="text-sm">
                 <summary className="cursor-pointer text-blue-700">
@@ -371,19 +476,7 @@ export function Fix(props: {
                   {options.length - 3 === 1 ? "" : "s"}
                 </summary>
                 <div className="mt-2 grid gap-3">
-                  {options.slice(3).map((o) => (
-                    <OptionCard
-                      key={o.id}
-                      s={s}
-                      o={o}
-                      picked={o.id === option?.id}
-                      cheapest={o.id === c.recommendedId}
-                      at={at}
-                      onPick={() =>
-                        props.onSelect({ orderId: c.orderId, optionId: o.id })
-                      }
-                    />
-                  ))}
+                  {options.slice(3).map(card)}
                 </div>
               </details>
             )}
@@ -398,9 +491,15 @@ export function Fix(props: {
               </p>
             )}
             {option && (
-              <section className="rounded-2xl border border-line bg-white p-5">
-                <p className="text-xs font-bold tracking-wide text-slate-500 uppercase">
-                  If you approve this
+              <details
+                className="rounded-2xl border border-line bg-white p-4"
+                data-testid="plan-costs"
+              >
+                <summary className="cursor-pointer font-semibold text-blue-700">
+                  View calculation and sources
+                </summary>
+                <p className="mt-3 text-xs font-bold tracking-wide text-slate-500 uppercase">
+                  If you approve this plan
                 </p>
                 <ol
                   className="mt-3 grid gap-2.5 text-[15px]"
@@ -420,10 +519,7 @@ export function Fix(props: {
                     </li>
                   ))}
                 </ol>
-                <div
-                  className="mt-5 border-t border-line pt-4"
-                  data-testid="plan-costs"
-                >
+                <div className="mt-5 border-t border-line pt-4">
                   <p className="text-xs font-bold tracking-wide text-slate-500 uppercase">
                     How {money(option.totalPaise)} is worked out
                   </p>
@@ -435,7 +531,7 @@ export function Fix(props: {
                     s={s}
                   />
                 </div>
-              </section>
+              </details>
             )}
             {p && status !== "current" && (
               <p className="text-sm text-amber-800" data-testid="plan-stale">
@@ -467,9 +563,23 @@ export function Fix(props: {
                   {worst(option)
                     ? `${duration(worst(option))} late`
                     : "on time"}{" "}
-                  · {money(option.totalPaise)}
+                  · {wholeRupees(option.totalPaise)}
                 </span>
               </p>
+              {lateNeeded && order && (
+                <label className="mt-1 flex items-start gap-2 text-sm font-semibold text-rose-800">
+                  <input
+                    type="checkbox"
+                    className="mt-1"
+                    checked={!!mine?.late}
+                    onChange={(e) => accept({ late: e.target.checked })}
+                    data-testid="accept-late"
+                  />
+                  <span>
+                    I accept missing the {hhmm(order.deadlineMinute)} deadline
+                  </span>
+                </label>
+              )}
               {needs.map((a) => (
                 <label
                   key={a.orderId}
@@ -478,13 +588,13 @@ export function Fix(props: {
                   <input
                     type="checkbox"
                     className="mt-1"
-                    checked={accepted.includes(a.orderId)}
+                    checked={acceptedIds.includes(a.orderId)}
                     onChange={(e) =>
-                      setAccepted(
-                        e.target.checked
-                          ? [...accepted, a.orderId]
-                          : accepted.filter((x) => x !== a.orderId),
-                      )
+                      accept({
+                        orderIds: e.target.checked
+                          ? [...acceptedIds, a.orderId]
+                          : acceptedIds.filter((x) => x !== a.orderId),
+                      })
                     }
                     data-testid={`accept-${a.orderId}`}
                   />
@@ -512,7 +622,7 @@ export function Fix(props: {
           type="button"
           className={bigButton("green")}
           disabled={!option || busy || !ready || whatIf}
-          onClick={() => option && props.onApprove(option.id, accepted)}
+          onClick={() => option && props.onApprove(option.id, acceptedIds)}
           data-testid="approve-plan"
         >
           {decision.busy ? "Approving…" : "Approve this plan →"}

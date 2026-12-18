@@ -81,7 +81,7 @@ describe("cost text", () => {
         amountPaise: null,
         label: "Handling",
       }),
-    ).toBe("Handling: 100 units at an unknown rate = unknown");
+    ).toBe("Handling: 100 cartons at an unknown rate = unknown");
     expect(duration(164)).toBe("2 h 44 min");
   });
 });

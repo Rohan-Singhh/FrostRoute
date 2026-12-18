@@ -7,7 +7,9 @@ import {
   type Rate,
   type RateBasis,
   type RateCard,
+  type RateSource,
   type RateUnit,
+  type RecoveryOption,
 } from "../../../packages/contracts/src/index";
 import type { RecoveryContext } from "../../../packages/engine/src/index";
 import rates from "../../../data/rates.json";
@@ -37,6 +39,32 @@ export function money(paise: number): string {
   return `${paise < 0 ? "−" : ""}₹${text}`;
 }
 
+/** Paise to the nearest whole rupee, halves away from zero. */
+export function toRupees(paise: number): number {
+  return Math.sign(paise) * Math.round(Math.abs(paise) / 100);
+}
+
+/**
+ * "₹22,540", "−₹683": whole rupees for headline figures, where paise would
+ * only be noise. The breakdown keeps paise ({@link money}).
+ */
+export function wholeRupees(paise: number): string {
+  const r = toRupees(paise);
+  return `${r < 0 ? "−" : ""}₹${Math.abs(r).toLocaleString("en-IN")}`;
+}
+
+/**
+ * A plan's extra cost in words, in whole rupees: "extra cost ₹22,540", or
+ * "₹679 less than the original plan" when the plan spends less than the
+ * trips it replaces (a negative figure never reads as a cost).
+ */
+export function extraCostWords(paise: number): string {
+  if (toRupees(paise) === 0) return "no extra cost";
+  return paise > 0
+    ? `extra cost ${wholeRupees(paise)}`
+    : `${wholeRupees(-paise)} less than the original plan`;
+}
+
 /** "2 h 44 min", "45 min", "6 h". */
 export function duration(minutes: number): string {
   const m = Math.abs(Math.round(minutes));
@@ -55,8 +83,8 @@ export function km(metres: number): string {
 const UNIT_WORD: Record<RateUnit, [string, string]> = {
   km: ["km", "km"],
   hour: ["hour", "hours"],
-  unit: ["unit", "units"],
-  "unit-day": ["unit per day", "unit-days"],
+  unit: ["carton", "cartons"],
+  "unit-day": ["carton per day", "carton-days"],
   trip: ["trip", "trips"],
 };
 
@@ -84,9 +112,9 @@ function quantity(line: CostLine): string {
     case "min":
       return duration(q);
     case "unit":
-      return `${q} units`;
+      return q === 1 ? "1 carton" : `${q} cartons`;
     case "unit-day":
-      return `${q} unit-days`;
+      return q === 1 ? "1 carton-day" : `${q} carton-days`;
     case "trip":
       return q === 1 ? "1 trip" : `${q} trips`;
   }
@@ -150,4 +178,151 @@ export function rateTerms(rate: Rate): string {
   const cap =
     rate.capPaise === null ? "no cap" : `capped at ${money(rate.capPaise)}`;
   return `${free}; ${cap}.`;
+}
+
+/** One input behind a rate, and whether it is published or assumed. */
+export interface RateInput {
+  text: string;
+  basis: RateBasis;
+  /** The first source behind this input, if any. */
+  source: RateSource | null;
+  /** How many more sources back it. */
+  more: number;
+}
+
+/**
+ * Rates quoted as a published price over an assumed divisor: diesel per
+ * litre over km per litre, a monthly wage over hours worked a month. The
+ * divisor is our assumption even when the price is published, so it is
+ * shown as its own input.
+ */
+const SPLIT_INPUTS: Record<
+  string,
+  {
+    unit: RateUnit;
+    price: (paise: number) => string;
+    per: (n: number) => string;
+    /** Sources that back the divisor rather than the price. */
+    perSource?: RegExp;
+  }
+> = {
+  distance: {
+    unit: "km",
+    price: (p) => `Diesel at ${money(p)} a litre`,
+    per: (n) => `The truck runs ${n} km on a litre`,
+    perSource: /mileage/i,
+  },
+  driving: {
+    unit: "hour",
+    price: (p) => `Driver pay of ${money(p)} a month`,
+    per: (n) => `${n} working hours a month`,
+  },
+  waiting: {
+    unit: "hour",
+    price: (p) => `Driver pay of ${money(p)} a month`,
+    per: (n) => `${n} working hours a month`,
+  },
+};
+
+/**
+ * The inputs behind one rate, each marked published or assumed, so a
+ * sourced price does not make an assumed efficiency look measured.
+ */
+export function rateInputs(key: string, rate: Rate): RateInput[] {
+  const input = (
+    text: string,
+    basis: RateBasis,
+    sources: RateSource[],
+  ): RateInput => ({
+    text,
+    basis,
+    source: sources[0] ?? null,
+    more: Math.max(0, sources.length - 1),
+  });
+  const split = SPLIT_INPUTS[key];
+  if (
+    split &&
+    rate.per > 1 &&
+    rate.unit === split.unit &&
+    rate.paise !== null
+  ) {
+    const forPer = (s: RateSource) => !!split.perSource?.test(s.title);
+    return [
+      input(
+        split.price(rate.paise),
+        rate.basis,
+        rate.sources.filter((s) => !forPer(s)),
+      ),
+      input(split.per(rate.per), "assumption", rate.sources.filter(forPer)),
+    ];
+  }
+  return [
+    input(rateValue(rate.paise, rate.per, rate.unit), rate.basis, rate.sources),
+  ];
+}
+
+const minutesLate = (o: RecoveryOption, orderId: string) =>
+  o.arrivals.find((a) => a.orderId === orderId)?.minutesLate ?? 0;
+
+/**
+ * The late-penalty lines a plan carries for one order, in paise. These are
+ * against the trip as dispatched, so they can be negative (avoided).
+ */
+export function latePenaltyLines(o: RecoveryOption, orderId: string): number {
+  return o.costs
+    .filter((l) => l.rateKey === `late-penalty:${orderId}`)
+    .reduce((sum, l) => sum + (l.amountPaise ?? 0), 0);
+}
+
+/** The whole late penalty for so many minutes late, in paise. */
+export type PenaltyFor = (minutesLate: number) => number;
+
+/**
+ * "vs waiting: ₹21,857 more, avoids 1 h 3 min late (₹525 penalty)": a plan
+ * against the waiting plan, the do-nothing baseline. The difference is taken
+ * between the whole-rupee totals the cards show, so the figures on screen
+ * add up. Null for the waiting plan itself, or when waiting is not possible.
+ */
+export function versusWaiting(
+  o: RecoveryOption,
+  wait: RecoveryOption | null | undefined,
+  orderId: string,
+  penaltyFor: PenaltyFor,
+): string | null {
+  if (!wait || o.id === wait.id) return null;
+  const diff = toRupees(o.totalPaise) - toRupees(wait.totalPaise);
+  const known = o.partial || wait.partial ? " in known costs" : "";
+  const cost =
+    diff === 0
+      ? `the same cost${known}`
+      : `${wholeRupees(Math.abs(diff) * 100)} ${diff > 0 ? "more" : "less"}${known}`;
+  const mine = minutesLate(o, orderId);
+  const theirs = minutesLate(wait, orderId);
+  const avoided = penaltyFor(theirs) - penaltyFor(mine);
+  const time =
+    theirs > mine
+      ? mine === 0
+        ? `avoids ${duration(theirs)} late${avoided > 0 ? ` (${wholeRupees(avoided)} penalty)` : ""}`
+        : `${duration(theirs - mine)} less late${avoided > 0 ? ` (${wholeRupees(avoided)} less penalty)` : ""}`
+      : theirs < mine
+        ? `${duration(mine - theirs)} later`
+        : "arrives no sooner";
+  return `vs waiting: ${cost}, ${time}`;
+}
+
+/**
+ * What the waiting plan really costs, so ₹0 of new spending never reads as
+ * free: "No extra spend; its cost is the late penalty: ₹525".
+ */
+export function waitingNote(
+  wait: RecoveryOption,
+  orderId: string,
+  penaltyFor: PenaltyFor,
+): string | null {
+  const due = penaltyFor(minutesLate(wait, orderId));
+  if (due <= 0) return wait.totalPaise === 0 ? "No extra spend" : null;
+  const spend = toRupees(wait.totalPaise - latePenaltyLines(wait, orderId));
+  return spend <= 0
+    ? `No extra spend; its cost is the late penalty: ${wholeRupees(due)}`
+    : `${wholeRupees(spend * 100)} of new spending, plus the late penalty: ${wholeRupees(due)}`;
 }
