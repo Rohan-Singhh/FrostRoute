@@ -486,6 +486,38 @@ describe("POST /runs/{id}/plans/{planId}/approve", () => {
     expect((await t.view(path, token)).receipts).toHaveLength(1);
   });
 
+  it("answers a plan set approved while the request was in flight with the run as saved", async () => {
+    const t = setup();
+    const { token, path, run } = await t.atRisk();
+    const proposal = await t.plans(path, token, run.stateVersion);
+    // The other dispatcher's approval lands after this request has read the
+    // run but before it reads the plan set.
+    const read = t.repo.getStoredPlan.bind(t.repo);
+    let raced = false;
+    t.repo.getStoredPlan = async (runId, planId) => {
+      if (!raced) {
+        raced = true;
+        const first = await t.approve(path, token, proposal, {
+          idempotencyKey: key(1),
+          optionId: SUBSTITUTE,
+          expectedVersion: run.stateVersion,
+        });
+        expect(first.status).toBe(200);
+      }
+      return read(runId, planId);
+    };
+    const late = await t.approve(path, token, proposal, {
+      idempotencyKey: key(2),
+      optionId: SUBSTITUTE,
+      expectedVersion: run.stateVersion,
+    });
+    expect(late.status).toBe(409);
+    const lost = refusalOf(late.json);
+    expect(lost.error.message).toMatch(/already approved/);
+    expect(lost.run?.stateVersion).toBe(run.stateVersion + 1);
+    expect(lost.run?.receipts).toHaveLength(1);
+  });
+
   it("refuses an approval made from a version the run has moved past", async () => {
     const t = setup();
     const { token, path, run } = await t.atRisk();

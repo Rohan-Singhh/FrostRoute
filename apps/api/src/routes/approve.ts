@@ -181,12 +181,18 @@ export async function approvePlan(
     );
   }
   if (stored.approval) {
+    // The approval may have been saved after this request read the run:
+    // answer with the run as saved now, so the browser does not act on a
+    // version that is already gone.
+    const latest = (await deps.repo.getRun(runId)) ?? run;
+    const won = latest.receipts?.find((x) => x.receiptId === r.idempotencyKey);
+    if (won) return replay(latest, won);
     return refuse(
       409,
       "conflict",
       "A plan from this plan set was already approved. Fresh plans are worked out from the run as it is now.",
       [],
-      run,
+      latest,
     );
   }
   if (r.expectedVersion !== run.meta.stateVersion) {
