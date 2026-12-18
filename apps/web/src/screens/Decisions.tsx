@@ -156,8 +156,6 @@ export function Decisions(props: {
   impacts: OrderImpact[];
   minute: number;
   busy: boolean;
-  /** Runs the clock at its fastest. */
-  onFastForward: () => void;
   onPlay: () => void;
   /** Another order is still at risk: go and fix it. */
   onFixNext: (() => void) | null;
@@ -417,7 +415,7 @@ export function Decisions(props: {
             <>
               <b>Watching live</b>{" "}
               <span className="text-slate-600">
-                · each second is {clock.speed} min of the day
+                · each second is an hour of the day
               </span>
             </>
           )}
@@ -451,17 +449,7 @@ export function Decisions(props: {
             >
               ▶ Resume the clock
             </button>
-          ) : (
-            <button
-              type="button"
-              className={bigButton()}
-              disabled={props.busy || clock.speed >= 60}
-              onClick={props.onFastForward}
-              data-testid="fast-forward"
-            >
-              {clock.speed >= 60 ? "Fast-forwarding…" : "Fast-forward ⏩"}
-            </button>
-          )}
+          ) : null}
         </div>
       </ActionBar>
     </>

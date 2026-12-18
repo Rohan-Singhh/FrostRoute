@@ -39,7 +39,11 @@ export function RunControls(props: {
           <span className="sm:hidden">Sim clock</span>
           <span className="hidden sm:inline">
             Simulated clock ·{" "}
-            {running ? "running" : ended ? "day over" : "on hold"}
+            {running
+              ? `running · ${run.clock.speed === 60 ? "1 hour" : `${run.clock.speed} min`} a second`
+              : ended
+                ? "day over"
+                : "on hold"}
           </span>
         </p>
         <p className="font-display min-w-[5.5rem] text-xl leading-tight font-bold tabular-nums">
@@ -56,25 +60,7 @@ export function RunControls(props: {
       >
         {running ? "❚❚ Hold" : ended ? "Day over" : "▶ Resume"}
       </button>
-      <select
-        aria-label="Replay speed"
-        title="Replay speed: simulated minutes per real second"
-        className="min-h-10 rounded-full border border-slate-300 bg-white px-2 text-sm sm:px-3"
-        value={run.clock.speed}
-        disabled={busy}
-        onChange={(e) =>
-          props.onCommand({
-            action: "speed",
-            speed: Number(e.target.value) as Speed,
-          })
-        }
-      >
-        {SIM_SPEEDS.map((s) => (
-          <option key={s} value={s}>
-            {s} min per sec
-          </option>
-        ))}
-      </select>
+
       {props.showReset !== false && (
         <button
           type="button"

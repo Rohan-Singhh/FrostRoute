@@ -141,7 +141,6 @@ export function Live(props: {
   plansBusy: boolean;
   busy: boolean;
   onOpenPlans: () => void;
-  onSpeedUp: () => void;
   onAddFog: () => void;
   onDone: () => void;
   map: ReactNode;
@@ -398,17 +397,11 @@ export function Live(props: {
             >
               ← Add fog instead
             </button>
-            <button
-              type="button"
-              className={bigButton()}
-              disabled={props.busy || run.clock.speed === 60}
-              onClick={props.onSpeedUp}
-              data-testid="speed-up"
-            >
-              {run.clock.speed === 60
-                ? "Running at full speed"
-                : "Speed up the day →"}
-            </button>
+            <p className="text-base text-slate-600" data-testid="day-running">
+              {run.clock.running
+                ? "The day runs at one hour a second."
+                : "The clock is on hold."}
+            </p>
           </>
         )}
       </ActionBar>

@@ -404,7 +404,6 @@ function RunWorkspace(props: {
           busy={props.busy}
           plansBusy={plans.busy}
           onOpenPlans={() => void openFix()}
-          onSpeedUp={() => props.onCommand({ action: "speed", speed: 60 })}
           onAddFog={() => go("scenario")}
           onDone={() => go("decisions")}
           map={map("h-[440px] sm:h-[560px]", false)}
@@ -541,9 +540,6 @@ function RunWorkspace(props: {
           busy={props.busy}
           onStartOver={props.onNewRun}
           onPlay={() => void props.onResume()}
-          onFastForward={() => {
-            props.onCommand({ action: "speed", speed: 60 });
-          }}
           onFixNext={atRisk.length ? () => void openFix() : null}
           map={map("h-[380px] sm:h-[560px]", false)}
           log={
@@ -660,6 +656,11 @@ export default function App() {
     // One at a time: each change carries the version the one before produced.
     // A retry resends the same event IDs, which the API treats as done.
     for (const f of fog) if (!(await addEvent(f))) return false;
+    // The page always runs the day at one hour a second.
+    const set = latest.current;
+    if (set.kind === "ready" && set.synced.run.clock.speed !== 60) {
+      if (!(await command({ action: "speed", speed: 60 }))) return false;
+    }
     const now = latest.current;
     if (now.kind === "ready" && !now.synced.run.clock.running) {
       if (!(await command({ action: "play" }))) return false;
