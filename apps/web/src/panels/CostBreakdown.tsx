@@ -14,6 +14,7 @@ import {
 
 const BASIS_TONE: Record<Rate["basis"], string> = {
   sourced: "bg-emerald-100 text-emerald-800",
+  derived: "bg-sky-100 text-sky-800",
   assumption: "bg-amber-100 text-amber-800",
   contract: "bg-amber-100 text-amber-800",
   unknown: "bg-rose-100 text-rose-800",
@@ -115,6 +116,11 @@ export function CostBreakdown(props: {
                     >
                       <BasisTag basis={input.basis} />
                       <span className="text-slate-700">{input.text}</span>
+                      {input.derivation && (
+                        <span data-testid="cost-derivation">
+                          ({input.derivation})
+                        </span>
+                      )}
                       {input.source ? (
                         <a
                           href={input.source.url}

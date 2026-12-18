@@ -32,9 +32,11 @@ import {
   forgetRun,
   freshEvents,
   loadDayEvents,
+  loadDelayCosts,
   loadSavedRun,
   saveCosts,
   saveDayEvents,
+  saveDelayCosts,
   saveRun,
   type SavedRun,
 } from "./runStore";
@@ -69,7 +71,7 @@ import { Scenario } from "./screens/Scenario";
 import { Live } from "./screens/Live";
 import { Fix, conflictFor } from "./screens/Fix";
 import { Decisions } from "./screens/Decisions";
-import { RECOVERY_CONTEXT } from "./costs";
+import { RECOVERY_CONTEXT, delayCostsAt } from "./costs";
 import { shortId } from "./plans";
 import { HowCosts } from "./panels/RecoveryPanel";
 import { roadSourceLabel } from "./map/layers";
@@ -758,6 +760,18 @@ export default function App() {
     const run = now.synced.run;
     const minute = minuteNow(now.synced);
     if (minute >= run.horizonMinute) return true;
+    if (mode === "past-decisions" && !movingNow(now.synced)) {
+      // Continuing without a fix: keep what the delay costs, so the day's
+      // result can show it (the run is settled at this minute while held).
+      const recovered = new Set(run.receipts.flatMap((r) => r.orderIds));
+      const fresh = delayCostsAt(run.snapshot, run.settledMinute, recovered);
+      if (fresh.length) {
+        const kept = loadDelayCosts(run.runId).filter(
+          (c) => !fresh.some((f) => f.orderId === c.orderId),
+        );
+        saveDelayCosts(run.runId, [...kept, ...fresh]);
+      }
+    }
     const stop =
       mode === "rest" ? null : stopFor(run, minute, mode === "past-decisions");
     if (stop && stop.minute <= Math.floor(minute)) {
@@ -786,6 +800,7 @@ export default function App() {
     // the day again: start it afresh, so the same fog is never added twice.
     if (started && before.synced.run.receipts.length === 0) {
       if (!(await command({ action: "reset" }))) return false;
+      saveDelayCosts(before.synced.run.runId, []);
     }
     // After an approval, new events join the day's, so a replay rebuilds
     // the same day.
@@ -810,6 +825,7 @@ export default function App() {
     const events = loadDayEvents(now.synced.run.runId);
     if (!events) return false;
     if (!(await command({ action: "reset" }))) return false;
+    saveDelayCosts(now.synced.run.runId, []);
     // New IDs: the API would treat the old ones as already done.
     const fresh = freshEvents(events);
     for (const e of fresh) if (!(await addEvent(e))) return false;

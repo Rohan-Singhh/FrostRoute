@@ -210,6 +210,15 @@ describe("pricing rules", () => {
     ]);
     // Once the closure has lifted the road is usable again.
     expect(routeRejections(s, ["E-H-D"], 664)).toEqual([]);
+    // A pile-up names its own cause, never fog.
+    const pileUp = workedExample();
+    pileUp.disruptions = pileUp.disruptions.map((d) => ({
+      ...d,
+      kind: "accident" as const,
+    }));
+    expect(routeRejections(pileUp, ["E-H-D"], 147)[0]?.message).toBe(
+      "Uses Road H-D, which a pile-up has closed.",
+    );
     const through = rejectionsFor(s, {
       strategy: "detour",
       changes: {

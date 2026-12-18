@@ -69,6 +69,27 @@ describe("a truck breakdown", () => {
     expect(other.holds).toEqual([]);
   });
 
+  it("says so when the truck also waits for a closed road after its repair", () => {
+    const s = broken("J-JWR", 150);
+    const d = s.disruptions[0]!;
+    s.disruptions.push({
+      ...d,
+      id: "00000000-0000-4000-8000-0000000000b2",
+      kind: "accident",
+      vehicleId: undefined,
+      nodeId: undefined,
+      cause: undefined,
+      edgeIds: ["E-JWR-MTR"],
+      startMinute: 0,
+      endMinute: d.endMinute + 120,
+    } as Disruption);
+    const c = orderRecovery(s, "ORD-1", d.startMinute, ctx)!;
+    const wait = c.options.find((o) => o.strategy === "wait")!;
+    expect(wait.title).toBe(
+      "Wait for Truck 1 to be repaired at Jewar, Yamuna Expressway and for the road to reopen, then continue as planned",
+    );
+  });
+
   it("makes the hospital's order late, and the repair wait is not charged", () => {
     const s = broken("J-JWR", 150);
     const impact = orderImpacts(s).find((i) => i.orderId === "ORD-1")!;

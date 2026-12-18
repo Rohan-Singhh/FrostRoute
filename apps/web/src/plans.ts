@@ -61,7 +61,11 @@ export function stopText(s: NetworkSnapshot, stop: PlanStop): string {
  * otherwise it drives on ("Drive on through the fog") or nothing changes.
  */
 export function waitWords(title: string): string {
-  if (/to be repaired/.test(title)) return "Wait for the repair";
+  if (/to be repaired/.test(title)) {
+    return /road to reopen/.test(title)
+      ? "Wait for the repair and the road to open"
+      : "Wait for the repair";
+  }
   if (/until the road reopens/.test(title)) return "Wait for the road to open";
   if (/through the fog/.test(title)) return "Drive on through the fog";
   if (/speed limit|lower speed/.test(title)) {

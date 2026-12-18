@@ -15,9 +15,20 @@ export function waitPlan(s: NetworkSnapshot, start: TripStart): RoutePlan {
     (d) => d.kind === "breakdown" && d.id === first?.disruptionId,
   );
   const vehicleName = s.vehicles.find((v) => v.id === x.vehicleId)?.name;
+  // After the repair the truck may still meet a closed road and hold again.
+  const closedAfter =
+    repair &&
+    timeline.holds.some(
+      (h) =>
+        !s.disruptions.some(
+          (d) => d.kind === "breakdown" && d.id === h.disruptionId,
+        ),
+    );
   const title =
     repair && first
-      ? `Wait for ${vehicleName ?? x.vehicleId} to be repaired at ${nodeName(s, first.nodeId)}, then continue as planned`
+      ? closedAfter
+        ? `Wait for ${vehicleName ?? x.vehicleId} to be repaired at ${nodeName(s, first.nodeId)} and for the road to reopen, then continue as planned`
+        : `Wait for ${vehicleName ?? x.vehicleId} to be repaired at ${nodeName(s, first.nodeId)}, then continue as planned`
       : first
         ? `Wait at ${nodeName(s, first.nodeId)} until the road reopens, then continue as planned`
         : timeline.arriveMinute > start.baselineEta

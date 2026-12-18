@@ -8,7 +8,7 @@ import type {
 } from "../../../../contracts/src/index";
 import { positionAt, routeTimeline } from "../../movement";
 import { NO_CHANGE, sumTolls, tollDelta, tollOn } from "../cost";
-import { closedRoads, handlingMinutes } from "../feasibility";
+import { closedBy, closedRoads, handlingMinutes } from "../feasibility";
 import type { OptionDraft, RecoveryContext } from "../options";
 import {
   fastestRoutes,
@@ -266,7 +266,7 @@ export function pickupDraft(
     if (stuck) {
       rejections.push({
         code: "stranded",
-        message: `${truck} is stuck on ${roadName(s, stuck.edgeId)}, which fog has closed; it cannot ${role} before the road reopens.`,
+        message: `${truck} is stuck on ${roadName(s, stuck.edgeId)}, which ${closedBy(s, stuck.edgeId, minute)} closed; it cannot ${role} before the road reopens.`,
         untilMinute: stuck.untilMinute,
       });
     }

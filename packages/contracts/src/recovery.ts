@@ -25,7 +25,9 @@ export const RateSourceSchema = z
 export type RateSource = z.infer<typeof RateSourceSchema>;
 
 /**
- * sourced: a published figure (or one derived only from published figures).
+ * sourced: a published figure.
+ * derived: worked out by us from published figures, with the working in
+ *   `derivation` (e.g. one plaza's fee divided by its length).
  * assumption: chosen by us, with the reasoning in `note`.
  * contract: a term of the demo's invented contracts.
  * unknown: no figure; any plan that needs it is priced as partial.
@@ -33,6 +35,7 @@ export type RateSource = z.infer<typeof RateSourceSchema>;
  */
 export const RateBasisSchema = z.enum([
   "sourced",
+  "derived",
   "assumption",
   "contract",
   "unknown",
@@ -63,6 +66,8 @@ const rateFields = {
   sources: z.array(RateSourceSchema),
   /** How the figure was reached, or why it is assumed or unknown. */
   note: z.string().min(1),
+  /** For a derived figure: the sum, in one line ("₹385 ÷ 73.325 km …"). */
+  derivation: z.string().min(1).optional(),
   /** How a charge is rounded, in plain words. */
   rounding: z.string().min(1),
   /** Quantity charged at nothing before the rate applies (metres, minutes, units or trips). */
@@ -75,6 +80,7 @@ type RateFields = {
   basis: RateBasis;
   paise: number | null;
   sources: unknown[];
+  derivation?: string;
 };
 function rateChecks(r: RateFields, ctx: z.RefinementCtx) {
   if ((r.basis === "unknown") !== (r.paise === null)) {
@@ -83,10 +89,19 @@ function rateChecks(r: RateFields, ctx: z.RefinementCtx) {
       message: "a rate is unknown exactly when it has no figure",
     });
   }
-  if (r.basis === "sourced" && r.sources.length === 0) {
+  if (
+    (r.basis === "sourced" || r.basis === "derived") &&
+    r.sources.length === 0
+  ) {
     ctx.addIssue({
       code: "custom",
-      message: "a sourced rate names its sources",
+      message: "a sourced or derived rate names its sources",
+    });
+  }
+  if ((r.basis === "derived") !== (r.derivation !== undefined)) {
+    ctx.addIssue({
+      code: "custom",
+      message: "a rate has a derivation exactly when it is derived",
     });
   }
 }
@@ -661,9 +676,13 @@ export const OpsFigureSchema = z
     note: z.string().min(1),
   })
   .strict()
-  .refine((f) => f.basis !== "sourced" || f.sources.length > 0, {
-    message: "a sourced figure names its sources",
-  });
+  .refine(
+    (f) =>
+      f.basis === "assumption" || f.basis === "test" || f.sources.length > 0,
+    {
+      message: "a sourced figure names its sources",
+    },
+  );
 export type OpsFigure = z.infer<typeof OpsFigureSchema>;
 
 /** One breakdown cause: how long the truck stands before it can move again. */

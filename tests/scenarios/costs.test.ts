@@ -80,7 +80,7 @@ describe("the corridor's rate card", () => {
 
   it("cites a title, address and reading day for every sourced rate", () => {
     for (const r of rateList) {
-      if (r.basis === "sourced") {
+      if (r.basis === "sourced" || r.basis === "derived") {
         expect(r.sources.length).toBeGreaterThan(0);
         for (const src of r.sources) {
           expect(src.url).toMatch(/^https:\/\//);
@@ -88,7 +88,9 @@ describe("the corridor's rate card", () => {
           expect(["2026-12-17", "2026-12-18"]).toContain(src.seen);
         }
       }
-      expect(["sourced", "assumption", "unknown"]).toContain(r.basis);
+      expect(["sourced", "derived", "assumption", "unknown"]).toContain(
+        r.basis,
+      );
     }
   });
 
@@ -122,7 +124,9 @@ describe("the corridor's rate card", () => {
     // Rs 385 at Anantram (NH-19) over its 73.325 km: Rs 5.25 a km.
     expect(nh.paise).toBe(525);
     expect(nh.per).toBe(1);
-    expect(nh.basis).toBe("sourced");
+    // Worked out from one plaza, so labelled a derived estimate with its sum.
+    expect(nh.basis).toBe("derived");
+    expect(nh.derivation).toMatch(/₹385 .*÷ 73\.325 km/);
     expect(nh.sources.some((x) => x.url.includes("tis.nhai.gov.in"))).toBe(
       true,
     );

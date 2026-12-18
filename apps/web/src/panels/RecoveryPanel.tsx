@@ -70,9 +70,11 @@ export function HowCosts(props: { card: RateCard; s: NetworkSnapshot }) {
                 tone={
                   rate.basis === "sourced"
                     ? "emerald"
-                    : rate.basis === "unknown"
-                      ? "red"
-                      : "amber"
+                    : rate.basis === "derived"
+                      ? "sky"
+                      : rate.basis === "unknown"
+                        ? "red"
+                        : "amber"
                 }
               >
                 {BASIS_LABEL[rate.basis]}

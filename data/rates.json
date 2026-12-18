@@ -256,7 +256,7 @@
         "unit": "km",
         "paise": 525,
         "per": 1,
-        "basis": "sourced",
+        "basis": "derived",
         "sources": [
           {
             "title": "Anantram toll plaza, NH-19 Etawah–Chakeri (Kanpur): Rs 385 single journey for a 2-axle bus or truck from 1 Apr 2026, tollable length 73.325 km, Goodreturns",
@@ -285,6 +285,7 @@
           }
         ],
         "note": "Rs 5.25 a km for a 2-axle bus or truck in 2026-27, worked out from one plaza: Rs 385 for one journey through the Anantram plaza on NH-19 (Etawah to Kanpur, on the demo corridor) from 1 Apr 2026, as listed by two FASTag information sites, divided by its 73.325 km tollable length. Not from an NHAI notice for 2026-27. A check: NHAI's page for the same plaza showed Rs 365 for 2024-25 (Rs 4.98 a km), and the 2024-25 base rate given in Parliament is Rs 4.96 a km; the NH Fee Rules 2008 started at Rs 2.20 a km and are revised every 1 April. Applied to every stretch with an NH or NE route number at the four-lane rate, so two-lane stretches (charged at 60%) are overstated and bridges and bypasses (charged more) understated. Plaza figures read from search results. Charged by distance; the real toll is collected at plazas.",
+        "derivation": "₹385 for one journey ÷ 73.325 km at one NH-19 plaza (Anantram, 2026-27); other plazas and two-lane roads differ",
         "rounding": "Per metre driven (pro rata), rounded to the nearest paisa.",
         "free": 0,
         "capPaise": null

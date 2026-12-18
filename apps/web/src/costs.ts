@@ -4,6 +4,7 @@ import {
   RoadStretchesSchema,
   WarehouseOpsSchema,
   type CostLine,
+  type NetworkSnapshot,
   type Rate,
   type RateBasis,
   type RateCard,
@@ -11,7 +12,11 @@ import {
   type RateUnit,
   type RecoveryOption,
 } from "../../../packages/contracts/src/index";
-import type { RecoveryContext } from "../../../packages/engine/src/index";
+import {
+  penalty,
+  recoveryFor,
+  type RecoveryContext,
+} from "../../../packages/engine/src/index";
 import rates from "../../../data/rates.json";
 import stretches from "../../../data/road-stretches.json";
 import warehouseOps from "../../../data/scenarios/warehouse.json";
@@ -148,6 +153,7 @@ export function lineText(line: CostLine): string {
 
 export const BASIS_LABEL: Record<RateBasis, string> = {
   sourced: "Published figure",
+  derived: "Derived estimate",
   assumption: "Assumption",
   contract: "Invented contract term",
   unknown: "Unknown",
@@ -188,6 +194,8 @@ export interface RateInput {
   source: RateSource | null;
   /** How many more sources back it. */
   more: number;
+  /** For a derived estimate: how it was worked out. */
+  derivation?: string;
 }
 
 /**
@@ -256,9 +264,12 @@ export function rateInputs(key: string, rate: Rate): RateInput[] {
       input(split.per(rate.per), "assumption", rate.sources.filter(forPer)),
     ];
   }
-  return [
-    input(rateValue(rate.paise, rate.per, rate.unit), rate.basis, rate.sources),
-  ];
+  const only = input(
+    rateValue(rate.paise, rate.per, rate.unit),
+    rate.basis,
+    rate.sources,
+  );
+  return [rate.derivation ? { ...only, derivation: rate.derivation } : only];
 }
 
 const minutesLate = (o: RecoveryOption, orderId: string) =>
@@ -325,4 +336,79 @@ export function waitingNote(
   return spend <= 0
     ? `No extra spend; its cost is the late penalty: ${wholeRupees(due)}`
     : `${wholeRupees(spend * 100)} of new spending, plus the late penalty: ${wholeRupees(due)}`;
+}
+
+/**
+ * What doing nothing costs each order now at risk and not yet recovered: the
+ * waiting plan's whole cost (driver time and the late penalty), worked out
+ * by the same engine as the plans, at the minute the dispatcher continues.
+ */
+export function delayCostsAt(
+  s: NetworkSnapshot,
+  minute: number,
+  recovered: ReadonlySet<string>,
+  ctx: RecoveryContext = RECOVERY_CONTEXT,
+): { orderId: string; totalPaise: number; penaltyPaise: number }[] {
+  return recoveryFor(s, minute, ctx)
+    .filter((c) => !recovered.has(c.orderId))
+    .flatMap((c) => {
+      const wait = c.options.find((o) => o.strategy === "wait");
+      return wait
+        ? [
+            {
+              orderId: c.orderId,
+              totalPaise: wait.totalPaise,
+              penaltyPaise: latePenaltyLines(wait, c.orderId),
+            },
+          ]
+        : [];
+    });
+}
+
+/** The late penalty alone, for an order late by so many minutes. */
+export function orderPenalty(
+  s: NetworkSnapshot,
+  orderId: string,
+  minutesLate: number,
+): number {
+  const perHour =
+    s.orders.find((o) => o.id === orderId)?.latePenaltyPaisePerHour ?? 0;
+  return penalty(RECOVERY_CONTEXT.rates, perHour, minutesLate);
+}
+
+/**
+ * A late order with no recovery plan: "no recovery plan · the delay cost
+ * ₹683 (₹525 late penalty, ₹158 driver time)", or the penalty alone.
+ */
+export function delayWords(d: {
+  totalPaise: number;
+  penaltyPaise: number;
+}): string {
+  const rest = d.totalPaise - d.penaltyPaise;
+  return toRupees(rest) > 0
+    ? `no recovery plan · the delay cost ${wholeRupees(d.totalPaise)} (${wholeRupees(d.penaltyPaise)} late penalty, ${wholeRupees(rest)} driver time)`
+    : `no recovery plan · late penalty ${wholeRupees(d.penaltyPaise)}`;
+}
+
+/**
+ * The day's cost in one line, recovery spending and the cost of delays kept
+ * apart, so doing nothing never reads as free.
+ */
+export function dayCostWords(
+  recoveryPaise: number,
+  delayPaise: number,
+): string {
+  const delay = toRupees(delayPaise) > 0;
+  const recovery = toRupees(recoveryPaise) !== 0;
+  if (!delay && !recovery) return "No extra cost.";
+  if (!recovery) {
+    return `No recovery plan approved. The delay cost ${wholeRupees(delayPaise)}.`;
+  }
+  const plans =
+    recoveryPaise > 0
+      ? `Recovery spending: ${wholeRupees(recoveryPaise)}`
+      : `Recovery plans: ${wholeRupees(-recoveryPaise)} less than the original plan`;
+  return delay
+    ? `${plans}. Delays without a plan: ${wholeRupees(delayPaise)}.`
+    : `${plans}.`;
 }

@@ -91,6 +91,13 @@ test("S2 fog, continue without intervention: delivered late by 1 h 3 min, replay
   await expect(hospital).toContainText("Delivered late (by 1 h 3 min)");
   await expect(hospital).toContainText("Arrived 17:33");
   await expect(page.locator("body")).not.toContainText(/no harm/i);
+  // Doing nothing is not free: the delay's cost, penalty included.
+  await expect(page.getByTestId("day-cost")).toHaveText(
+    "No recovery plan approved. The delay cost ₹683.",
+  );
+  await expect(hospital).toContainText(
+    "the delay cost ₹683 (₹525 late penalty, ₹158 driver time)",
+  );
   // The clock stopped when the late delivery arrived.
   await expectClockHeld(page, at("17:33"), 1_000);
 
@@ -247,6 +254,14 @@ test("S8 tyre burst and a pile-up: both labelled, the arrival recalculated", asy
     "planned 15:36",
   );
   await expect(atRisk(page)).not.toContainText(/fog/i);
+
+  // Waiting means the repair and then the closed road; no reason blames fog.
+  await tap(page.getByTestId("open-plans"));
+  await expect(page.locator("[data-option]").first()).toBeVisible();
+  await expect(page.locator("body")).toContainText(
+    "Wait for the repair and the road to open",
+  );
+  await expect(page.locator("body")).not.toContainText("fog has closed");
 });
 
 test("S9 dead battery at Lucknow: no plan meets 16:30, approving needs the acceptance tick", async ({

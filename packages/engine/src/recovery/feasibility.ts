@@ -39,6 +39,31 @@ const roadName = (s: NetworkSnapshot, id: string) =>
   s.roads.edges.find((e) => e.id === id)?.name ?? id;
 
 /**
+ * What closes a road from a minute on, in words for a sentence: "fog has",
+ * "a pile-up has" or "fog and a pile-up have".
+ */
+export function closedBy(
+  s: NetworkSnapshot,
+  edgeId: string,
+  fromMinute: number,
+): string {
+  const kinds = new Set(
+    s.disruptions
+      .filter(
+        (d) =>
+          d.effect.type === "closure" &&
+          d.endMinute > fromMinute &&
+          d.edgeIds.includes(edgeId),
+      )
+      .map((d) => d.kind),
+  );
+  const fog = kinds.has("fog");
+  const pileUp = kinds.has("accident");
+  if (fog && pileUp) return "fog and a pile-up have";
+  return pileUp ? "a pile-up has" : "fog has";
+}
+
+/**
  * A new route must not use a road that is closed, or announced to close,
  * at any time from the plan's start: only waiting may sit out a closure.
  */
@@ -52,7 +77,7 @@ export function routeRejections(
     .filter((id) => closed.has(id))
     .map((id) => ({
       code: "road-closed" as const,
-      message: `Uses ${roadName(s, id)}, which fog has closed.`,
+      message: `Uses ${roadName(s, id)}, which ${closedBy(s, id, fromMinute)} closed.`,
       untilMinute: closed.get(id)!,
     }));
 }

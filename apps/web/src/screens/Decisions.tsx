@@ -4,9 +4,17 @@ import type {
   RunView,
 } from "../../../../packages/contracts/src/index";
 import type { OrderImpact } from "../../../../packages/engine/src/index";
-import { RECOVERY_CONTEXT, duration, extraCostWords, money } from "../costs";
+import {
+  RECOVERY_CONTEXT,
+  dayCostWords,
+  delayWords,
+  duration,
+  extraCostWords,
+  money,
+  orderPenalty,
+} from "../costs";
 import { CostBreakdown } from "../panels/CostBreakdown";
-import { loadCosts } from "../runStore";
+import { loadCosts, loadDelayCosts } from "../runStore";
 import { clockAt } from "../format";
 import { journey, tripNow, type Journey } from "../places";
 import { shortId, waitWords } from "../plans";
@@ -164,6 +172,24 @@ function DayResult(props: {
   const good = props.missed === 0;
   const receiptsFor = (orderId: string) =>
     run.receipts.filter((r) => r.orderIds.includes(orderId));
+  const saved = loadDelayCosts(run.runId);
+  // What a late order with no recovery plan cost: the waiting plan's whole
+  // cost when it was worked out on continuing, else the late penalty alone.
+  const delayOf = (o: OrderStatus) => {
+    if (receiptsFor(o.orderId).length || o.state !== "delivered-late") {
+      return null;
+    }
+    const kept = saved.find((c) => c.orderId === o.orderId);
+    const late = orderPenalty(run.snapshot, o.orderId, o.minutesLate);
+    return kept && kept.penaltyPaise === late
+      ? kept
+      : { orderId: o.orderId, totalPaise: late, penaltyPaise: late };
+  };
+  const recoveryPaise = props.extraCostPaise;
+  const delayPaise = props.statuses.reduce(
+    (n, o) => n + (delayOf(o)?.totalPaise ?? 0),
+    0,
+  );
   return (
     <section
       className={`rounded-2xl border p-6 ${good ? "border-emerald-300 bg-emerald-50" : "border-rose-300 bg-rose-50"}`}
@@ -180,10 +206,8 @@ function DayResult(props: {
       >
         {props.headline}
       </h1>
-      <p className="mt-1 text-slate-600">
-        {props.extraCostPaise
-          ? `Recovery plans: ${extraCostWords(props.extraCostPaise)}.`
-          : "No extra cost."}
+      <p className="mt-1 text-slate-600" data-testid="day-cost">
+        {dayCostWords(recoveryPaise, delayPaise)}
       </p>
       <ul className="mt-4 grid gap-3">
         {props.statuses.map((o) => {
@@ -215,7 +239,8 @@ function DayResult(props: {
                   : o.state === "not-delivered"
                     ? "Not delivered today"
                     : `Arrives ${hhmm(o.eta)}`}{" "}
-                · deadline {hhmm(o.deadlineMinute)} · {extraCostWords(cost)}
+                · deadline {hhmm(o.deadlineMinute)} ·{" "}
+                {delayOf(o) ? delayWords(delayOf(o)!) : extraCostWords(cost)}
                 {partial ? " + costs not priced yet" : ""}
               </p>
               {waiting && (

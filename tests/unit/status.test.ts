@@ -28,6 +28,12 @@ import {
   slowdownWords,
 } from "../../apps/web/src/events";
 import { clockAt } from "../../apps/web/src/format";
+import {
+  dayCostWords,
+  delayCostsAt,
+  delayWords,
+  orderPenalty,
+} from "../../apps/web/src/costs";
 
 const ctx = recoveryContextFor("winter-corridor")!;
 const corridor = (): NetworkSnapshot =>
@@ -220,5 +226,37 @@ describe("event labels", () => {
     const closed = fog(s, "FOG-AGE", 0, 120);
     expect(eventLabel(s, closed, 30, hhmm).short).toBe("Closed by fog");
     expect(eventLabel(s, closed, 200, hhmm).line).toMatch(/reopened at 07:00$/);
+  });
+});
+
+describe("what a delay costs when nothing is done", () => {
+  it("prices the waiting plan for an order at risk, penalty included", () => {
+    const s = corridor();
+    s.disruptions = [fog(s, "FOG-AGE", 0, 360)];
+    const [d] = delayCostsAt(s, 0, new Set(), ctx);
+    expect(d?.orderId).toBe("ORD-1");
+    // 63 min late at Rs 500 an hour.
+    expect(d?.penaltyPaise).toBe(52_500);
+    expect(orderPenalty(s, "ORD-1", 63)).toBe(52_500);
+    expect(d!.totalPaise).toBeGreaterThan(d!.penaltyPaise);
+    // An order with an approved plan is left out.
+    expect(delayCostsAt(s, 0, new Set(["ORD-1"]), ctx)).toEqual([]);
+  });
+
+  it("never lets doing nothing read as free", () => {
+    expect(delayWords({ totalPaise: 68_314, penaltyPaise: 52_500 })).toBe(
+      "no recovery plan · the delay cost ₹683 (₹525 late penalty, ₹158 driver time)",
+    );
+    expect(delayWords({ totalPaise: 52_500, penaltyPaise: 52_500 })).toBe(
+      "no recovery plan · late penalty ₹525",
+    );
+    expect(dayCostWords(0, 68_314)).toBe(
+      "No recovery plan approved. The delay cost ₹683.",
+    );
+    expect(dayCostWords(2_253_970, 0)).toBe("Recovery spending: ₹22,540.");
+    expect(dayCostWords(2_253_970, 52_500)).toBe(
+      "Recovery spending: ₹22,540. Delays without a plan: ₹525.",
+    );
+    expect(dayCostWords(0, 0)).toBe("No extra cost.");
   });
 });

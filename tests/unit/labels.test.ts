@@ -351,6 +351,11 @@ describe("the waiting plan's name", () => {
       ),
     ).toBe("Wait for the repair");
     expect(
+      waitWords(
+        "Wait for Truck 1 to be repaired at Jewar and for the road to reopen, then continue as planned",
+      ),
+    ).toBe("Wait for the repair and the road to open");
+    expect(
       waitWords("Keep to the planned route and drive on through the fog"),
     ).toBe("Drive on through the fog");
     expect(

@@ -114,3 +114,44 @@ export function loadDayEvents(runId: string): DayEvent[] | null {
 export function freshEvents(events: readonly DayEvent[]): DayEvent[] {
   return events.map((e) => ({ ...e, eventId: crypto.randomUUID() }));
 }
+
+/**
+ * What doing nothing costs an order, worked out when the dispatcher chose to
+ * continue without a recovery plan: the waiting plan's whole cost, of which
+ * the late penalty. The day's result shows it, so a delay never reads as free.
+ */
+export interface DelayCost {
+  orderId: string;
+  totalPaise: number;
+  penaltyPaise: number;
+}
+
+const delayKey = (runId: string) => `frostroute.delay.v1.${runId}`;
+
+export function saveDelayCosts(runId: string, costs: DelayCost[]): void {
+  try {
+    localStorage.setItem(delayKey(runId), JSON.stringify(costs));
+  } catch {
+    // Storage full or unavailable: the result falls back to the penalty.
+  }
+}
+
+export function loadDelayCosts(runId: string): DelayCost[] {
+  try {
+    const value: unknown = JSON.parse(
+      localStorage.getItem(delayKey(runId)) ?? "[]",
+    );
+    return Array.isArray(value)
+      ? value.filter(
+          (c): c is DelayCost =>
+            !!c &&
+            typeof c === "object" &&
+            typeof (c as DelayCost).orderId === "string" &&
+            Number.isInteger((c as DelayCost).totalPaise) &&
+            Number.isInteger((c as DelayCost).penaltyPaise),
+        )
+      : [];
+  } catch {
+    return [];
+  }
+}
