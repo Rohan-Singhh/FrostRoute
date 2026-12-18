@@ -38,7 +38,7 @@ describe("the situation line", () => {
     const line = situation(lines[0], at);
     expect(line.tone).toBe("ok");
     expect(line.text).toBe(
-      `On time: 100 units of thermal blankets for Lucknow city hospital arrive ${at(i.revisedEta)}, ` +
+      `On time: 100 cartons of thermal blankets for Lucknow city hospital arrive ${at(i.revisedEta)}, ` +
         `${i.deadlineMinute - i.revisedEta} min before the ${at(i.deadlineMinute)} hard deadline.`,
     );
   });
@@ -50,7 +50,7 @@ describe("the situation line", () => {
     const line = situation(orderLines(s, impacts)[0], at);
     expect(line.tone).toBe("bad");
     expect(line.text).toBe(
-      `Fog on the Yamuna Expressway belt, Jewar to Agra: 100 units of thermal blankets for ` +
+      `Fog on the Yamuna Expressway belt, Jewar to Agra: 100 cartons of thermal blankets for ` +
         `Lucknow city hospital now arrive ${at(i.revisedEta)}, ${i.minutesLate} min past the ` +
         `${at(i.deadlineMinute)} hard deadline.`,
     );

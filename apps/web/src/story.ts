@@ -1,5 +1,21 @@
-import type { NetworkSnapshot } from "../../../packages/contracts/src/index";
-import type { OrderImpact } from "../../../packages/engine/src/index";
+import {
+  HORIZON_MINUTE,
+  type NetworkSnapshot,
+  type OrderPlans,
+  type RunView,
+} from "../../../packages/contracts/src/index";
+import {
+  advanceTo,
+  orderImpacts,
+  type OrderImpact,
+} from "../../../packages/engine/src/index";
+import { duration } from "./costs";
+import {
+  STATE_LABEL,
+  decisionMinute,
+  orderStatuses,
+  type OrderStatus,
+} from "./status";
 
 /**
  * Plain-language lines about the run, built from its state. Nothing here
@@ -37,7 +53,7 @@ export function ordersAtRisk(
 
 export interface OrderLine {
   orderId: string;
-  /** "100 units of thermal blankets for Lucknow city hospital" */
+  /** "100 cartons of thermal blankets for Lucknow city hospital" */
   what: string;
   impact: OrderImpact;
   tone: Tone;
@@ -68,7 +84,7 @@ export function orderLines(
         .filter((n): n is string => !!n);
       return {
         orderId: order.id,
-        what: `${order.quantity} units of ${item.toLowerCase()} for ${place.get(order.customerId) ?? order.customerId}`,
+        what: `${order.quantity} cartons of ${item.toLowerCase()} for ${place.get(order.customerId) ?? order.customerId}`,
         impact,
         tone:
           impact.status === "threatened" || impact.status === "late"
@@ -127,5 +143,116 @@ export function situation(
           ? `Delivered: ${line.what} arrived ${at(i.revisedEta)}, ${i.deadlineMinute - i.revisedEta} min before the ${deadline}.`
           : `On time: ${line.what} arrive ${at(i.revisedEta)}, ${i.deadlineMinute - i.revisedEta} min before the ${deadline}.`,
       };
+  }
+}
+
+/**
+ * Where the guided day stops next, so the clock never runs past the moment
+ * that matters:
+ *
+ * - decision: an order needs a decision at this minute (now, or when the
+ *   expected trouble happens);
+ * - end: nothing needs deciding, and the last delivery arrives at this
+ *   minute (the story ends there).
+ *
+ * Null when every delivery is in: nothing is left to watch.
+ * `leaveLate` names orders the dispatcher chose to leave as they are
+ * ("Continue without intervention"): they no longer stop the clock.
+ */
+export type StoryStop = { kind: "decision" | "end"; minute: number };
+
+export function nextStop(
+  run: Pick<RunView, "receipts">,
+  s: NetworkSnapshot,
+  impacts: readonly OrderImpact[],
+  minute: number,
+  leaveLate: readonly string[] = [],
+): StoryStop | null {
+  const watched = impacts.filter((i) => !leaveLate.includes(i.orderId));
+  const decide = decisionMinute(run, s, watched, minute);
+  if (decide !== null) {
+    return { kind: "decision", minute: Math.max(minute, decide) };
+  }
+  const open = impacts.filter((i) => !i.delivered);
+  if (!open.length) return null;
+  const last = Math.ceil(Math.max(...open.map((i) => i.revisedEta)) - 1e-6);
+  return {
+    kind: "end",
+    minute: Math.min(HORIZON_MINUTE, Math.max(minute, last)),
+  };
+}
+
+/**
+ * The next stop for a run as stored, at a (possibly fractional) minute.
+ * With `pastDecisions`, orders that need a decision right now are left as
+ * they are: the clock goes on until they arrive.
+ */
+export function stopFor(
+  run: Pick<RunView, "receipts" | "snapshot" | "settledMinute">,
+  minute: number,
+  pastDecisions = false,
+): StoryStop | null {
+  const at = Math.floor(Math.max(minute, run.settledMinute));
+  const s = advanceTo(run.snapshot, at).snapshot;
+  const impacts = orderImpacts(s);
+  const leaveLate = pastDecisions
+    ? orderStatuses(run, s, impacts, at)
+        .filter((o) => o.state === "decision-needed")
+        .map((o) => o.orderId)
+    : [];
+  return nextStop(run, s, impacts, at, leaveLate);
+}
+
+/** One order's arrival had nobody stepped in. */
+export interface WaitingArrival {
+  orderId: string;
+  eta: number;
+  minutesLate: number;
+}
+
+/**
+ * What waiting would have given each order of a comparison: the waiting
+ * plan's arrivals (the baseline every plan is compared with), or, when
+ * waiting is not possible, the order's current expected arrival.
+ */
+export function withoutRecovery(
+  plans: Pick<OrderPlans, "comparison" | "baselineId">,
+  impacts: readonly OrderImpact[],
+): WaitingArrival[] {
+  const c = plans.comparison;
+  const wait =
+    c.options.find((o) => o.id === plans.baselineId) ??
+    c.options.find((o) => o.strategy === "wait" && o.feasible);
+  if (wait) {
+    return wait.arrivals.map((a) => ({
+      orderId: a.orderId,
+      eta: a.eta,
+      minutesLate: a.minutesLate,
+    }));
+  }
+  const i = impacts.find((x) => x.orderId === c.orderId);
+  return i
+    ? [{ orderId: i.orderId, eta: i.revisedEta, minutesLate: i.minutesLate }]
+    : [];
+}
+
+/** An order's status in a few words, with its lateness: "Delivered late (by 1 h 3 min)". */
+export function statusText(o: OrderStatus): string {
+  const late = duration(o.minutesLate);
+  switch (o.state) {
+    case "delivered-late":
+      return `Delivered late (by ${late})`;
+    case "decision-needed":
+      return `Decision needed: ${late} late`;
+    case "trouble-expected":
+      return o.minutesLate > 0
+        ? `Trouble expected: ${late} late`
+        : STATE_LABEL[o.state];
+    case "recovery-underway":
+      return o.minutesLate > 0
+        ? `Recovery underway: ${late} late, as approved`
+        : STATE_LABEL[o.state];
+    default:
+      return STATE_LABEL[o.state];
   }
 }

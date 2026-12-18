@@ -3,6 +3,7 @@ import {
   lazy,
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -26,10 +27,14 @@ import type {
   PenaltyOverride,
   PlanProposal,
 } from "../../../packages/contracts/src/index";
+import { clockMoving } from "../../../packages/engine/src/index";
 import {
   forgetRun,
+  freshEvents,
+  loadDayEvents,
   loadSavedRun,
   saveCosts,
+  saveDayEvents,
   saveRun,
   type SavedRun,
 } from "./runStore";
@@ -39,7 +44,6 @@ import { FogPanel, type FogRequest } from "./panels/FogPanel";
 import type { DayEvent } from "./events";
 import {
   PenaltyWhatIf,
-  firstToShow,
   type CompetingTake,
   type DecisionState,
   type PlanSelection,
@@ -47,9 +51,17 @@ import {
 } from "./panels/PlanCompare";
 import { DecisionLog, type RefusedAttempt } from "./panels/DecisionLog";
 import { clockAt } from "./format";
-import { orderLines, ordersAtRisk } from "./story";
+import { orderLines, ordersAtRisk, stopFor, withoutRecovery } from "./story";
+import { dayOutcome } from "./status";
+import { firstChoice } from "./policy";
 import { RunControls, type Command } from "./RunControls";
-import { sync, useLiveState, useWholeMinute, type Synced } from "./live";
+import {
+  minuteNow,
+  sync,
+  useLiveState,
+  useWholeMinute,
+  type Synced,
+} from "./live";
 import { go, useRoute, type Route } from "./router";
 import { TechDetails, TopBar } from "./ui";
 import { Overview } from "./screens/Overview";
@@ -122,6 +134,16 @@ const MapFallback = ({ height }: { height: string }) => (
   </div>
 );
 
+/**
+ * How the clock moves on, always from an explicit button:
+ * - story: to the next stop (a decision, or the last delivery); stays put
+ *   when a decision is needed now;
+ * - past-decisions: the same, but orders needing a decision now are left as
+ *   they are ("Continue without intervention");
+ * - rest: the rest of the day, with no stop.
+ */
+export type PlayMode = "story" | "past-decisions" | "rest";
+
 /** The screens of an open run. Plans and decisions live here, so they survive moving between screens. */
 function RunWorkspace(props: {
   route: Route;
@@ -130,10 +152,12 @@ function RunWorkspace(props: {
   busy: boolean;
   onCommand: (c: Command) => void;
   onStartDay: (events: DayEvent[]) => Promise<boolean>;
-  /** Stops the clock if it runs, and says whether it did. */
+  /** Stops the clock if it moves, and says whether it did. */
   onPause: () => Promise<boolean>;
-  /** Starts the clock if it is stopped. */
-  onResume: () => Promise<boolean>;
+  /** Moves the clock on: only ever called from a button. */
+  onPlay: (mode: PlayMode) => Promise<boolean>;
+  /** Resets the run and adds the day's events again, then stops at the decision. */
+  onReplay: () => Promise<boolean>;
   onFog: (request: FogRequest) => Promise<boolean>;
   onPlans: (penalties: PenaltyOverride[]) => Promise<PlansResult | null>;
   onApprove: (
@@ -148,6 +172,13 @@ function RunWorkspace(props: {
   const run = synced.run;
   const minute = useWholeMinute(synced);
   const live = useLiveState(run, minute);
+  // From the same whole minute the page shows (not a fresh Date.now()), so
+  // "stopped" and the state at the stop arrive in one render: false once the
+  // clock reaches its stop or the end of the day.
+  const moving =
+    run.clock.running &&
+    minute <
+      Math.min(run.horizonMinute, run.clock.untilMinute ?? run.horizonMinute);
   const [plans, setPlans] = useState<PlansState>({
     proposal: null,
     busy: false,
@@ -165,30 +196,66 @@ function RunWorkspace(props: {
   const lines = orderLines(live.snapshot, live.impacts);
   const what = (id: string) => lines.find((l) => l.orderId === id)?.what ?? id;
   const atRisk = ordersAtRisk(run.receipts, live.impacts).map((i) => i.orderId);
+  // Replay needs the day's events, kept by this browser, and a run with no
+  // approval yet (a reset keeps receipts as history).
+  const canReplay = useMemo(
+    () => run.receipts.length === 0 && loadDayEvents(run.runId) !== null,
+    [run],
+  );
+  const replay = canReplay ? () => void props.onReplay() : null;
+
   // The clock stops while a fix is chosen, so the plans on screen stay true
-  // while they are read; it runs again once one is approved, or on Back.
-  const pausedForFix = useRef(false);
+  // while they are read. Only Approve or an explicit play moves it again:
+  // Back leaves it stopped.
   async function openFix() {
     go("plans");
-    if (await props.onPause()) pausedForFix.current = true;
+    await props.onPause();
     await compare([]);
   }
-  function leaveFix() {
-    go("live");
-    if (pausedForFix.current) {
-      pausedForFix.current = false;
-      void props.onResume();
-    }
-  }
 
-  /** Shows a proposal opened on its first plan to show, so the map previews it. */
-  function show(proposal: PlanProposal, orderId?: string) {
+  // A refresh (or a link) that opens on the options: work them out again,
+  // with the clock still held, so the step is not left empty.
+  // Only when the page opens: moving to this step goes through openFix.
+  const reopened = useRef(false);
+  const opensOnPlans = route === "plans" && atRisk.length > 0;
+  useEffect(() => {
+    if (reopened.current) return;
+    reopened.current = true;
+    if (opensOnPlans) void openFix();
+  });
+
+  // When the clock reaches the end of the story (every delivery in), show
+  // the result. Only on that change: moving between screens never navigates.
+  const wasMoving = useRef(moving);
+  const finished = dayOutcome(
+    run,
+    live.snapshot,
+    live.impacts,
+    minute,
+  ).finished;
+  useEffect(() => {
+    if (wasMoving.current && !moving && finished && route === "live") {
+      go("decisions");
+    }
+    wasMoving.current = moving;
+  }, [moving, finished, route]);
+
+  /**
+   * Shows a proposal. With `pick`, the delivery policy's first choice is
+   * selected, so the map previews it; when no plan meets a must-meet
+   * deadline, or after a refusal, nothing is selected for the dispatcher.
+   */
+  function show(proposal: PlanProposal, orderId?: string, pick = true) {
     const c =
       proposal.orders.find((o) => o.comparison.orderId === orderId)
         ?.comparison ?? proposal.orders[0]?.comparison;
-    const first = c ? firstToShow(c) : null;
+    const first = c
+      ? firstChoice(live.snapshot, c, run.clockStartLabel).optionId
+      : null;
     setPlans({ proposal, busy: false, error: null });
-    setSelected(c && first ? { orderId: c.orderId, optionId: first } : null);
+    setSelected(
+      pick && c && first ? { orderId: c.orderId, optionId: first } : null,
+    );
   }
 
   async function compare(penalties: PenaltyOverride[]) {
@@ -211,6 +278,11 @@ function RunWorkspace(props: {
     const option = proposal.orders
       .flatMap((o) => o.comparison.options)
       .find((o) => o.id === optionId);
+    const orderPlans = proposal.orders.find((o) =>
+      o.comparison.options.some((x) => x.id === optionId),
+    );
+    // What waiting would give, kept with the receipt for the day's result.
+    const waiting = orderPlans ? withoutRecovery(orderPlans, live.impacts) : [];
     setDecision((d) => ({ ...d, busy: true }));
     const result = await props.onApprove(proposal.planId, optionId, accepted);
     if (result?.kind === "approved") {
@@ -219,6 +291,7 @@ function RunWorkspace(props: {
           lines: option.costs,
           totalPaise: option.totalPaise,
           partial: option.partial,
+          waiting,
         });
       }
       setPlans({ proposal: null, busy: false, error: null });
@@ -229,9 +302,9 @@ function RunWorkspace(props: {
         refused: null,
       });
       go("decisions");
-      pausedForFix.current = false;
-      // Step 5 watches the plan happen, so the clock runs again.
-      void props.onResume();
+      // Step 5 watches the plan happen: the clock runs until the recovered
+      // order is delivered (or the next decision), then stops.
+      void props.onPlay("story");
     } else if (result?.kind === "refused") {
       const r = result.refusal;
       const attempt: RefusedAttempt = {
@@ -243,7 +316,9 @@ function RunWorkspace(props: {
         reasons: r.reasons,
       };
       setRefused((list) => [...list, attempt]);
-      if (r.fresh) show(r.fresh, option?.orderIds[0]);
+      // Fresh plans, but nothing chosen for the dispatcher: they choose again.
+      if (r.fresh) show(r.fresh, option?.orderIds[0], false);
+      else setSelected(null);
       // The refusal is shown at the top of the options: bring it into view.
       window.scrollTo({ top: 0, behavior: "smooth" });
       setDecision({
@@ -351,8 +426,13 @@ function RunWorkspace(props: {
             <RunControls
               run={run}
               minute={minute}
+              moving={moving}
               busy={props.busy}
               onCommand={props.onCommand}
+              onPlay={() => void props.onPlay("past-decisions")}
+              // The plans on screen are true at this minute: only Approve
+              // moves the clock on from here.
+              canResume={shown !== "plans"}
               showReset={false}
             />
           )
@@ -401,9 +481,12 @@ function RunWorkspace(props: {
           live={live.snapshot}
           impacts={live.impacts}
           minute={minute}
+          moving={moving}
           busy={props.busy}
           plansBusy={plans.busy}
           onOpenPlans={() => void openFix()}
+          onContinueWithout={() => void props.onPlay("past-decisions")}
+          onPlay={() => void props.onPlay("past-decisions")}
           onAddFog={() => go("scenario")}
           onDone={() => go("decisions")}
           map={map("h-[440px] sm:h-[560px]", false)}
@@ -446,8 +529,8 @@ function RunWorkspace(props: {
           runBusy={props.busy}
           onApprove={(optionId, accepted) => void approve(optionId, accepted)}
           onCompetingOrder={(take) => void props.onCompetingOrder(take)}
-          onBack={leaveFix}
-          paused={!run.clock.running}
+          onBack={() => go("live")}
+          paused={!moving}
           map={map("h-[420px] sm:h-[600px]", true)}
           tech={(option) => {
             const take = conflictFor(option);
@@ -463,7 +546,7 @@ function RunWorkspace(props: {
                       <span className="mr-1 rounded bg-amber-100 px-1.5 py-0.5 font-medium text-amber-800">
                         Simulated
                       </span>
-                      Another customer books {take.units} units at{" "}
+                      Another customer books {take.units} cartons at{" "}
                       {place(take.warehouseId)} first, as if a second dispatcher
                       got there before you. Then approve: the app checks again,
                       refuses the old option and shows fresh ones.
@@ -475,7 +558,7 @@ function RunWorkspace(props: {
                       onClick={() => void props.onCompetingOrder(take)}
                       data-testid="competing-order"
                     >
-                      Another order takes {take.units} units at{" "}
+                      Another order takes {take.units} cartons at{" "}
                       {place(take.warehouseId)}
                     </button>
                   </div>
@@ -508,10 +591,11 @@ function RunWorkspace(props: {
                       break a hard rule are ruled out with their reasons. The
                       rest are ranked by priority orders left undelivered, then
                       extra cost, then lateness, then a fixed ID, so the same
-                      input always gives the same order. The option shown first
-                      is the earliest that keeps every deadline, when there is
-                      one; &quot;Lowest cost&quot; marks the engine&apos;s
-                      top-ranked plan.
+                      input always gives the same order. Which plan is shown
+                      first follows the order&apos;s deadline: for a hard
+                      deadline, the cheapest plan that arrives on time; for a
+                      soft one, the lowest total cost with the late penalty
+                      counted.
                     </p>
                     <p className="mt-2 [overflow-wrap:anywhere]">
                       Plan set <code>{shortId(p.planId)}</code> · worked out at{" "}
@@ -537,9 +621,12 @@ function RunWorkspace(props: {
           live={live.snapshot}
           impacts={live.impacts}
           minute={minute}
+          moving={moving}
           busy={props.busy}
           onStartOver={props.onNewRun}
-          onPlay={() => void props.onResume()}
+          onPlay={() => void props.onPlay("past-decisions")}
+          onContinueDay={() => void props.onPlay("rest")}
+          onReplay={replay}
           onFixNext={atRisk.length ? () => void openFix() : null}
           map={map("h-[380px] sm:h-[560px]", false)}
           log={
@@ -651,20 +738,83 @@ export default function App() {
       sendFog(saved.runId, saved.token, { ...request, expectedVersion }),
     );
 
-  /** The scenario screen's button: the fog first, then the clock, then the live view. */
-  async function startDay(fog: DayEvent[]): Promise<boolean> {
-    // One at a time: each change carries the version the one before produced.
-    // A retry resends the same event IDs, which the API treats as done.
-    for (const f of fog) if (!(await addEvent(f))) return false;
-    // The page always runs the day at one hour a second.
+  const movingNow = (synced: Synced) =>
+    clockMoving(synced.run.clock, Date.now() + synced.offsetMs);
+
+  /**
+   * Moves the clock on to the next stop of the story (see PlayMode). The
+   * server stops the clock exactly at that minute, so a decision is never
+   * passed while someone reads.
+   */
+  async function play(mode: PlayMode): Promise<boolean> {
     const set = latest.current;
-    if (set.kind === "ready" && set.synced.run.clock.speed !== 60) {
+    if (set.kind !== "ready") return false;
+    // The page always runs the day at one hour a second.
+    if (set.synced.run.clock.speed !== 60) {
       if (!(await command({ action: "speed", speed: 60 }))) return false;
     }
     const now = latest.current;
-    if (now.kind === "ready" && !now.synced.run.clock.running) {
-      if (!(await command({ action: "play" }))) return false;
+    if (now.kind !== "ready") return false;
+    const run = now.synced.run;
+    const minute = minuteNow(now.synced);
+    if (minute >= run.horizonMinute) return true;
+    const stop =
+      mode === "rest" ? null : stopFor(run, minute, mode === "past-decisions");
+    if (stop && stop.minute <= Math.floor(minute)) {
+      // A decision is needed now: hold the clock there.
+      return movingNow(now.synced) ? command({ action: "pause" }) : true;
     }
+    return command(
+      stop ? { action: "play", untilMinute: stop.minute } : { action: "play" },
+    );
+  }
+
+  /**
+   * The scenario screen's button: the events, then the clock to the first
+   * decision (or the end of a clear day), then the live view.
+   */
+  async function startDay(events: DayEvent[]): Promise<boolean> {
+    // One at a time: each change carries the version the one before produced.
+    // A retry resends the same event IDs, which the API treats as done.
+    const before = latest.current;
+    // Started: events were added, or the clock has moved (a clear day played).
+    const started =
+      before.kind === "ready" &&
+      (before.synced.run.snapshot.disruptions.length > 0 ||
+        minuteNow(before.synced) > 0);
+    // Coming back to this step before any plan is approved means choosing
+    // the day again: start it afresh, so the same fog is never added twice.
+    if (started && before.synced.run.receipts.length === 0) {
+      if (!(await command({ action: "reset" }))) return false;
+    }
+    // After an approval, new events join the day's, so a replay rebuilds
+    // the same day.
+    const kept =
+      started && before.synced.run.receipts.length > 0
+        ? (loadDayEvents(before.synced.run.runId) ?? [])
+        : [];
+    for (const e of events) if (!(await addEvent(e))) return false;
+    const now = latest.current;
+    if (now.kind === "ready") {
+      saveDayEvents(now.synced.run.runId, [...kept, ...events]);
+    }
+    if (!(await play("story"))) return false;
+    go("live");
+    return true;
+  }
+
+  /** Back to the decision: reset the day, add the same events, stop there. */
+  async function replay(): Promise<boolean> {
+    const now = latest.current;
+    if (now.kind !== "ready") return false;
+    const events = loadDayEvents(now.synced.run.runId);
+    if (!events) return false;
+    if (!(await command({ action: "reset" }))) return false;
+    // New IDs: the API would treat the old ones as already done.
+    const fresh = freshEvents(events);
+    for (const e of fresh) if (!(await addEvent(e))) return false;
+    saveDayEvents(now.synced.run.runId, fresh);
+    if (!(await play("story"))) return false;
     go("live");
     return true;
   }
@@ -764,18 +914,11 @@ export default function App() {
         onStartDay={startDay}
         onPause={async () => {
           const now = latest.current;
-          if (now.kind !== "ready" || !now.synced.run.clock.running) {
-            return false;
-          }
+          if (now.kind !== "ready" || !movingNow(now.synced)) return false;
           return command({ action: "pause" });
         }}
-        onResume={async () => {
-          const now = latest.current;
-          if (now.kind !== "ready" || now.synced.run.clock.running) {
-            return true;
-          }
-          return command({ action: "play" });
-        }}
+        onPlay={play}
+        onReplay={replay}
         onFog={addFog}
         onPlans={plans}
         onApprove={approve}

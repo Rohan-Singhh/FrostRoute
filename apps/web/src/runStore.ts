@@ -1,4 +1,6 @@
 import type { CostLine } from "../../../packages/contracts/src/index";
+import type { DayEvent } from "./events";
+import type { WaitingArrival } from "./story";
 
 /**
  * Remembers this browser's run so a refresh reopens it. Each browser profile
@@ -46,6 +48,11 @@ export interface SavedCosts {
   lines: CostLine[];
   totalPaise: number;
   partial: boolean;
+  /**
+   * What waiting would have given, per order, when the plan was approved:
+   * the "without recovery" line of the day's result.
+   */
+  waiting?: WaitingArrival[];
 }
 
 const costsKey = (receiptId: string) => `frostroute.costs.v1.${receiptId}`;
@@ -67,4 +74,43 @@ export function loadCosts(receiptId: string): SavedCosts | null {
   } catch {
     return null;
   }
+}
+
+/**
+ * The events the day started with, kept by run so "Replay from the
+ * decision" can reset the run and add the same events again (with new IDs).
+ */
+const eventsKey = (runId: string) => `frostroute.day.v1.${runId}`;
+
+export function saveDayEvents(runId: string, events: DayEvent[]): void {
+  try {
+    localStorage.setItem(eventsKey(runId), JSON.stringify(events));
+  } catch {
+    // Storage full or unavailable: replay is just not offered.
+  }
+}
+
+export function loadDayEvents(runId: string): DayEvent[] | null {
+  try {
+    const value: unknown = JSON.parse(
+      localStorage.getItem(eventsKey(runId)) ?? "null",
+    );
+    return Array.isArray(value) &&
+      value.every(
+        (e) =>
+          e &&
+          typeof e === "object" &&
+          typeof (e as DayEvent).kind === "string" &&
+          typeof (e as DayEvent).eventId === "string",
+      )
+      ? (value as DayEvent[])
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The same events with fresh IDs, so the API treats them as new. */
+export function freshEvents(events: readonly DayEvent[]): DayEvent[] {
+  return events.map((e) => ({ ...e, eventId: crypto.randomUUID() }));
 }

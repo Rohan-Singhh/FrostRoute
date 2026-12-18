@@ -7,20 +7,34 @@ import { clockAt } from "./format";
 type Speed = (typeof SIM_SPEEDS)[number];
 /** A clock command without its version: the caller adds the run's current version. */
 export type Command =
-  { action: "play" | "pause" | "reset" } | { action: "speed"; speed: Speed };
+  | { action: "play"; untilMinute?: number }
+  | { action: "pause" | "reset" }
+  | { action: "speed"; speed: Speed };
 
 /** The clock in the top bar: the simulated time, play or pause, speed and reset. */
 export function RunControls(props: {
   run: RunView;
   minute: number;
+  /**
+   * The clock is moving now (clockMoving): false when paused, at the end of
+   * the day, or stopped at the minute it was told to play until.
+   */
+  moving: boolean;
   busy: boolean;
   onCommand: (command: Command) => void;
+  /** Resume: moves the clock on as the page decides (by default, plain play). */
+  onPlay?: () => void;
+  /**
+   * False where the clock must stay held (while plans are compared): Resume
+   * is not offered there, only Hold if the clock still moves.
+   */
+  canResume?: boolean;
   /** Reset sits with the technical details in the guided flow. */
   showReset?: boolean;
 }) {
   const { run, minute, busy } = props;
   const ended = minute >= run.horizonMinute;
-  const running = run.clock.running && !ended;
+  const running = props.moving && !ended;
   return (
     <div
       className="flex flex-wrap items-center gap-2"
@@ -51,15 +65,23 @@ export function RunControls(props: {
           <span className="ml-1 text-xs font-medium text-slate-500">IST</span>
         </p>
       </div>
-      <button
-        type="button"
-        className="min-h-10 cursor-pointer rounded-full border border-slate-300 bg-white px-3 text-sm font-semibold whitespace-nowrap disabled:opacity-50 sm:px-4"
-        disabled={busy || ended}
-        onClick={() => props.onCommand({ action: running ? "pause" : "play" })}
-        aria-label={running ? "Hold the clock" : "Resume the clock"}
-      >
-        {running ? "❚❚ Hold" : ended ? "Day over" : "▶ Resume"}
-      </button>
+      {(running || props.canResume !== false) && (
+        <button
+          type="button"
+          className="min-h-10 cursor-pointer rounded-full border border-slate-300 bg-white px-3 text-sm font-semibold whitespace-nowrap disabled:opacity-50 sm:px-4"
+          disabled={busy || ended}
+          onClick={() =>
+            running
+              ? props.onCommand({ action: "pause" })
+              : props.onPlay
+                ? props.onPlay()
+                : props.onCommand({ action: "play" })
+          }
+          aria-label={running ? "Hold the clock" : "Resume the clock"}
+        >
+          {running ? "❚❚ Hold" : ended ? "Day over" : "▶ Resume"}
+        </button>
+      )}
 
       {props.showReset !== false && (
         <button

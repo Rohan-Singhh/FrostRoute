@@ -4,11 +4,13 @@ import type {
   RunView,
 } from "../../../../packages/contracts/src/index";
 import type { OrderImpact } from "../../../../packages/engine/src/index";
-import { duration, money } from "../costs";
+import { duration } from "../costs";
 import { clockAt } from "../format";
-import { eventLine } from "../events";
+import { eventLabel } from "../events";
 import { truckDetails } from "../places";
-import { approvedLate, orderLines, ordersAtRisk } from "../story";
+import { Kpis } from "./Kpis";
+import { statusText } from "../story";
+import { dayOutcome, orderStatuses } from "../status";
 import { ActionBar, Badge, DeadlineLine, TechDetails, bigButton } from "../ui";
 
 const TRUCK_COLOUR = {
@@ -33,134 +35,39 @@ export function TruckChip(props: { n: string; colour: string }) {
   );
 }
 
-function Kpi(props: {
-  label: string;
-  value: string;
-  sub: string;
-  tone?: "bad" | "ok";
-  testId: string;
-}) {
-  return (
-    <div
-      className="rounded-2xl border border-line bg-white px-4 py-3"
-      data-testid={props.testId}
-    >
-      <p className="text-xs font-bold tracking-wide text-slate-500 uppercase">
-        {props.label}
-      </p>
-      <p
-        className={`font-display mt-0.5 text-2xl font-bold tabular-nums ${
-          props.tone === "bad"
-            ? "text-rose-700"
-            : props.tone === "ok"
-              ? "text-emerald-700"
-              : ""
-        }`}
-      >
-        {props.value}
-      </p>
-      <p className="text-sm text-slate-500">{props.sub}</p>
-    </div>
-  );
-}
-
-/** The figures a dispatcher watches, all from the run's own state. */
-function Kpis(props: {
-  run: RunView;
-  live: NetworkSnapshot;
-  impacts: OrderImpact[];
-  minute: number;
-  at: (m: number) => string;
-}) {
-  const { run, live, impacts, minute, at } = props;
-  const onTime = impacts.filter((i) => i.minutesLate === 0).length;
-  const risky = ordersAtRisk(run.receipts, impacts);
-  const cartons = risky.reduce(
-    (sum, i) =>
-      sum + (live.orders.find((o) => o.id === i.orderId)?.quantity ?? 0),
-    0,
-  );
-  const trucks = live.vehicles.map((v) =>
-    truckDetails(live, impacts, v.id, minute, at),
-  );
-  const moving = trucks.filter((t) => t?.trip && t.trip.speedKmh > 0).length;
-  const stopped = trucks.filter(
-    (t) =>
-      t?.trip && (t.trip.status === "held" || t.trip.status === "stranded"),
-  ).length;
-  const spent = run.receipts.reduce((sum, r) => sum + r.totalPaise, 0);
-  return (
-    <div
-      className="mt-4 grid grid-cols-2 gap-3 lg:grid-cols-4"
-      data-testid="kpis"
-    >
-      <Kpi
-        label="On time"
-        value={`${onTime} of ${impacts.length}`}
-        sub="deliveries meeting their deadline"
-        tone={onTime === impacts.length ? "ok" : "bad"}
-        testId="kpi-on-time"
-      />
-      <Kpi
-        label="Cartons at risk"
-        value={String(cartons)}
-        sub={cartons ? "will arrive after the deadline" : "nothing at risk"}
-        tone={cartons ? "bad" : "ok"}
-        testId="kpi-at-risk"
-      />
-      <Kpi
-        label="Trucks moving"
-        value={`${moving} of ${live.vehicles.length}`}
-        sub={stopped ? `${stopped} stopped by fog` : "none stopped by fog"}
-        tone={stopped ? "bad" : undefined}
-        testId="kpi-trucks"
-      />
-      <Kpi
-        label="Recovery spend"
-        value={money(spent)}
-        sub={
-          run.receipts.length
-            ? `${run.receipts.length} plan${run.receipts.length > 1 ? "s" : ""} approved`
-            : "no plan approved yet"
-        }
-        testId="kpi-spend"
-      />
-    </div>
-  );
-}
-
 /**
- * Step 3: the day as it happens. One banner says what matters (late, or all
- * on time), the map shows where, and the bar at the bottom says what to do.
+ * Step 3: the day as it happens. One banner says what matters (a decision
+ * needed, trouble expected, late, or all on time), the map shows where, and
+ * the bar at the bottom says what to do. Every status comes from status.ts,
+ * so a late delivery stays late here, in the list and on the result.
  */
 export function Live(props: {
   run: RunView;
   live: NetworkSnapshot;
   impacts: OrderImpact[];
   minute: number;
+  /** The clock is moving now (not paused, not stopped at its stop). */
+  moving: boolean;
   plansBusy: boolean;
   busy: boolean;
   onOpenPlans: () => void;
+  /** Leave the late delivery as it is and play until it arrives. */
+  onContinueWithout: () => void;
+  /** Play to the next stop. */
+  onPlay: () => void;
   onAddFog: () => void;
   onDone: () => void;
   map: ReactNode;
   tech: ReactNode;
 }) {
-  const { run, live, impacts, minute } = props;
+  const { run, live, impacts, minute, moving } = props;
   const at = (m: number) => clockAt(m, run.clockStartLabel);
   const hhmm = (m: number) => at(m).replace(/ .*$/, "");
-  const all = orderLines(live, impacts);
-  // A delivery that will be late and nobody approved that leads the page.
-  const risky = all.find(
-    (l) =>
-      l.tone === "bad" &&
-      !l.impact.delivered &&
-      !approvedLate(run.receipts, l.impact),
-  );
-  const lines = risky ? [risky, ...all.filter((l) => l !== risky)] : all;
-  const head = lines[0];
-  const accepted =
-    head && head.tone === "bad" && approvedLate(run.receipts, head.impact);
+  const statuses = orderStatuses(run, live, impacts, minute);
+  const outcome = dayOutcome(run, live, impacts, minute);
+  const head = statuses[0];
+  const impactOf = (orderId: string) =>
+    impacts.find((i) => i.orderId === orderId);
   const customer = (orderId: string) => {
     const id = live.orders.find((o) => o.id === orderId)?.customerId ?? "";
     return live.locations.find((l) => l.id === id)?.name ?? id;
@@ -169,63 +76,140 @@ export function Live(props: {
     const o = live.orders.find((x) => x.id === orderId);
     return o ? `${o.quantity} cartons` : "";
   };
-  const atRisk = Boolean(risky);
-  const delayed = head && head.tone === "warn";
-  const allDone = lines.length > 0 && lines.every((l) => l.impact.delivered);
+  const decision = head?.state === "decision-needed";
   const fixed = run.receipts.length > 0;
-  // What made the delivery late: every event on its trip, in plain words.
-  const causes = live.disruptions
-    .filter((d) => head?.impact.disruptionIds.includes(d.id))
-    .map((d) => eventLine(live, d, hhmm));
+  const until = run.clock.untilMinute;
+  const stopping = moving && until !== undefined;
+  // What affects the order: every event on its trip, in words that match
+  // the event's kind and phase now.
+  const causes = (orderId: string) =>
+    live.disruptions
+      .filter((d) => impactOf(orderId)?.disruptionIds.includes(d.id))
+      .map((d) => eventLabel(live, d, minute, hhmm).line);
 
   let banner: ReactNode;
-  if (atRisk && head) {
-    const i = head.impact;
+  if (head && decision) {
+    const i = impactOf(head.orderId)!;
+    const why = causes(head.orderId);
     banner = (
       <section
         className="rounded-3xl border border-rose-200 bg-rose-50 px-6 py-6 sm:px-7"
         data-testid="at-risk"
       >
+        {moving ? (
+          <p
+            className="mb-3 inline-flex rounded-full bg-white px-3 py-1 text-sm font-semibold text-rose-800"
+            data-testid="continuing"
+          >
+            Continuing without a fix
+            {stopping ? `: the clock stops at ${hhmm(until)}` : ""}
+          </p>
+        ) : (
+          <p
+            className="mb-3 inline-flex rounded-full bg-rose-600 px-3 py-1 text-sm font-bold text-white"
+            data-testid="decision-banner"
+            data-minute={minute}
+          >
+            Decision needed at {hhmm(minute)}
+          </p>
+        )}
         <p className="text-sm font-bold tracking-wide text-rose-800 uppercase">
-          {causes.length ? causes.join(" · ") : "Delivery at risk"}
+          {why.length ? why.join(" · ") : "Delivery at risk"}
         </p>
         <h1 className="font-display mt-2 text-3xl leading-tight font-bold sm:text-4xl">
           {customer(head.orderId)}&apos;s delivery will be{" "}
           <span className="text-rose-700" data-testid="minutes-late">
-            {duration(i.minutesLate)} late
+            {duration(head.minutesLate)} late
           </span>
           .
         </h1>
         <p className="mt-1.5 text-slate-600" data-testid="situation">
           {customer(head.orderId)} needs {what(head.orderId)} by{" "}
-          {hhmm(i.deadlineMinute)}. They now arrive at {hhmm(i.revisedEta)}.
+          {hhmm(head.deadlineMinute)}. They now arrive at {hhmm(head.eta)}.
+          {moving
+            ? ""
+            : " The clock is stopped while you decide: nothing moves until you choose."}
         </p>
         <DeadlineLine impact={i} at={at} />
       </section>
     );
-  } else if (accepted && head) {
-    const i = head.impact;
+  } else if (head && head.state === "trouble-expected") {
+    const stopAt = head.causeMinute ?? minute;
     banner = (
       <section
         className="rounded-3xl border border-amber-200 bg-amber-50 px-6 py-6 sm:px-7"
-        data-testid="all-clear"
+        data-testid="trouble-expected"
       >
         <p className="text-sm font-bold tracking-wide text-amber-800 uppercase">
-          {i.delivered ? "Arrived late, as approved" : "Late, as you approved"}
+          Trouble expected at {hhmm(Math.ceil(stopAt))}
         </p>
         <h1 className="font-display mt-2 text-3xl leading-tight font-bold sm:text-4xl">
-          {customer(head.orderId)}
-          {i.delivered ? " got its order at " : " gets its order at "}
-          {hhmm(i.revisedEta)}, {duration(i.minutesLate)} late.
+          {causes(head.orderId).join(" · ") || "Trouble is expected ahead"}.
         </h1>
         <p className="mt-1.5 text-slate-600" data-testid="situation">
-          You approved a plan that arrives after the {hhmm(i.deadlineMinute)}{" "}
-          deadline.
+          If nothing changes, {customer(head.orderId)}&apos;s delivery will be{" "}
+          {duration(head.minutesLate)} late.{" "}
+          {stopping
+            ? `The clock stops at ${hhmm(until)} so you can decide.`
+            : `Play the day: it stops at ${hhmm(Math.ceil(stopAt))} so you can decide.`}
         </p>
       </section>
     );
-  } else if (delayed) {
-    const i = head.impact;
+  } else if (
+    head &&
+    (head.state === "delivered-late" || head.state === "not-delivered")
+  ) {
+    const approved = run.receipts.some(
+      (r) =>
+        r.orderIds.includes(head.orderId) &&
+        r.arrivals.some((a) => a.orderId === head.orderId && a.minutesLate > 0),
+    );
+    banner = (
+      <section
+        className="rounded-3xl border border-rose-200 bg-rose-50 px-6 py-6 sm:px-7"
+        data-testid="day-missed"
+      >
+        <p className="text-sm font-bold tracking-wide text-rose-800 uppercase">
+          {outcome.finished ? outcome.headline : statusText(head)}
+        </p>
+        <h1 className="font-display mt-2 text-3xl leading-tight font-bold sm:text-4xl">
+          {head.state === "delivered-late"
+            ? `${customer(head.orderId)} got its order at ${hhmm(head.eta)}, ${duration(head.minutesLate)} late.`
+            : `${customer(head.orderId)}'s order was not delivered today.`}
+        </h1>
+        <p className="mt-1.5 text-slate-600" data-testid="situation">
+          The deadline was {hhmm(head.deadlineMinute)}.
+          {approved
+            ? " You approved a plan that arrives after the deadline."
+            : ""}
+        </p>
+      </section>
+    );
+  } else if (head && head.state === "recovery-underway") {
+    const late = head.minutesLate > 0;
+    banner = (
+      <section
+        className={`rounded-3xl border px-6 py-6 sm:px-7 ${late ? "border-amber-200 bg-amber-50" : "border-blue-200 bg-blue-50"}`}
+        data-testid="all-clear"
+      >
+        <p
+          className={`text-sm font-bold tracking-wide uppercase ${late ? "text-amber-800" : "text-blue-800"}`}
+        >
+          {statusText(head)}
+        </p>
+        <h1 className="font-display mt-2 text-3xl leading-tight font-bold sm:text-4xl">
+          {customer(head.orderId)} gets its order at {hhmm(head.eta)},{" "}
+          {late ? `${duration(head.minutesLate)} late.` : "on time."}
+        </h1>
+        <p className="mt-1.5 text-slate-600" data-testid="situation">
+          {late
+            ? `You approved a plan that arrives after the ${hhmm(head.deadlineMinute)} deadline.`
+            : `Your approved plan arrives before the ${hhmm(head.deadlineMinute)} deadline.`}
+        </p>
+      </section>
+    );
+  } else if (head && head.state === "on-time" && head.delayed) {
+    const i = impactOf(head.orderId)!;
     banner = (
       <section
         className="rounded-3xl border border-amber-200 bg-amber-50 px-6 py-6 sm:px-7"
@@ -239,12 +223,13 @@ export function Live(props: {
           later, but still on time.
         </h1>
         <p className="mt-1.5 text-slate-600" data-testid="situation">
-          It now arrives at {hhmm(i.revisedEta)}, before the{" "}
-          {hhmm(i.deadlineMinute)} deadline.
+          It now arrives at {hhmm(head.eta)}, before the{" "}
+          {hhmm(head.deadlineMinute)} deadline.
         </p>
       </section>
     );
   } else {
+    const delivered = head?.state === "delivered-on-time";
     banner = (
       <section
         className="rounded-3xl border border-emerald-200 bg-emerald-50 px-6 py-6 sm:px-7"
@@ -252,26 +237,23 @@ export function Live(props: {
       >
         <p className="text-sm font-bold tracking-wide text-emerald-800 uppercase">
           {fixed
-            ? "Fixed"
+            ? "Recovered"
             : live.disruptions.length
-              ? "Fog, no harm"
-              : "No fog today"}
+              ? "No delivery affected"
+              : "A clear day"}
         </p>
         <h1 className="font-display mt-2 text-3xl leading-tight font-bold sm:text-4xl">
-          {allDone
-            ? "Every delivery has arrived."
+          {outcome.finished
+            ? "Every delivery arrived on time."
             : "All deliveries are on time."}
         </h1>
         {head && (
           <p className="mt-1.5 text-slate-600" data-testid="situation">
             {customer(head.orderId)}
-            {head.impact.delivered
-              ? " received its order at "
-              : " gets its order at "}
-            {hhmm(head.impact.revisedEta)},{" "}
-            {head.impact.deadlineMinute - head.impact.revisedEta >= 0
-              ? `${duration(head.impact.deadlineMinute - head.impact.revisedEta)} before the ${hhmm(head.impact.deadlineMinute)} deadline.`
-              : `after the ${hhmm(head.impact.deadlineMinute)} deadline.`}
+            {delivered ? " received its order at " : " gets its order at "}
+            {hhmm(head.eta)},{" "}
+            {duration(Math.max(0, head.deadlineMinute - head.eta))} before the{" "}
+            {hhmm(head.deadlineMinute)} deadline.
           </p>
         )}
       </section>
@@ -291,31 +273,31 @@ export function Live(props: {
                 Deliveries
               </p>
               <ul className="mt-3 grid gap-3" data-testid="impacts">
-                {lines.map((l) => (
-                  <li
-                    key={l.orderId}
-                    className="flex items-start justify-between gap-3"
-                    data-testid={`impact-${l.orderId}`}
-                    data-status={l.impact.status}
-                  >
-                    <span className="min-w-0">
-                      <span className="block font-semibold">
-                        {customer(l.orderId)}
+                {statuses.map((o) => {
+                  const done =
+                    o.state === "delivered-on-time" ||
+                    o.state === "delivered-late";
+                  return (
+                    <li
+                      key={o.orderId}
+                      className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1"
+                      data-testid={`impact-${o.orderId}`}
+                      data-status={impactOf(o.orderId)?.status}
+                      data-state={o.state}
+                    >
+                      <span className="min-w-0">
+                        <span className="block font-semibold">
+                          {customer(o.orderId)}
+                        </span>
+                        <span className="text-sm text-slate-600">
+                          {done ? "arrived" : "arrives"} {hhmm(o.eta)} ·
+                          deadline {hhmm(o.deadlineMinute)}
+                        </span>
                       </span>
-                      <span className="text-sm text-slate-600">
-                        {l.impact.delivered ? "arrived" : "arrives"}{" "}
-                        {hhmm(l.impact.revisedEta)}
-                      </span>
-                    </span>
-                    {l.impact.minutesLate > 0 ? (
-                      <Badge tone="bad">
-                        {duration(l.impact.minutesLate)} late
-                      </Badge>
-                    ) : (
-                      <Badge tone="ok">on time</Badge>
-                    )}
-                  </li>
-                ))}
+                      <Badge tone={o.tone}>{statusText(o)}</Badge>
+                    </li>
+                  );
+                })}
               </ul>
             </section>
             <section className="rounded-2xl border border-line bg-white p-5">
@@ -351,57 +333,89 @@ export function Live(props: {
         <TechDetails>{props.tech}</TechDetails>
       </main>
       <ActionBar>
-        {atRisk ? (
+        {decision && !moving ? (
           <>
             <p className="text-base text-slate-600">
               There are ways to fix this.{" "}
               <b className="text-ink">Compare them side by side.</b>
             </p>
-            <button
-              type="button"
-              className={bigButton("red")}
-              disabled={props.plansBusy}
-              onClick={props.onOpenPlans}
-              data-testid="open-plans"
-            >
-              {props.plansBusy
-                ? "Working out the options…"
-                : "See how to fix it →"}
-            </button>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                className="min-h-13 cursor-pointer rounded-2xl border border-slate-300 bg-white px-5 font-semibold disabled:opacity-50"
+                disabled={props.busy || props.plansBusy}
+                onClick={props.onContinueWithout}
+                data-testid="continue-without"
+              >
+                Continue without intervention
+              </button>
+              <button
+                type="button"
+                className={bigButton("red")}
+                disabled={props.plansBusy}
+                onClick={props.onOpenPlans}
+                data-testid="open-plans"
+              >
+                {props.plansBusy
+                  ? "Working out the options…"
+                  : "See how to fix it →"}
+              </button>
+            </div>
           </>
-        ) : allDone || fixed ? (
+        ) : outcome.finished || (fixed && !decision) ? (
           <>
+            <p className="text-base text-slate-600" data-testid="day-running">
+              {outcome.finished
+                ? outcome.headline
+                : moving
+                  ? "Your plan is under way. The clock stops when the delivery arrives."
+                  : "The clock is on hold."}
+            </p>
             <button
               type="button"
-              className="min-h-11 cursor-pointer text-slate-700 underline"
-              onClick={props.onAddFog}
-            >
-              Add more fog
-            </button>
-            <button
-              type="button"
-              className={bigButton("green")}
+              className={bigButton(
+                outcome.missed.length || outcome.undelivered.length
+                  ? "ink"
+                  : "green",
+              )}
               onClick={props.onDone}
               data-testid="to-done"
             >
-              {fixed ? "Track the delivery →" : "Finish →"}
+              {outcome.finished ? "See the result →" : "Track the delivery →"}
             </button>
           </>
         ) : (
           <>
-            <button
-              type="button"
-              className="min-h-11 cursor-pointer text-slate-700 underline"
-              onClick={props.onAddFog}
-              data-testid="add-fog"
-            >
-              ← Add fog instead
-            </button>
+            {!moving && minute === 0 && !live.disruptions.length ? (
+              <button
+                type="button"
+                className="min-h-11 cursor-pointer text-slate-700 underline"
+                onClick={props.onAddFog}
+                data-testid="add-fog"
+              >
+                ← Add fog instead
+              </button>
+            ) : (
+              <span />
+            )}
             <p className="text-base text-slate-600" data-testid="day-running">
-              {run.clock.running
-                ? "The day runs at one hour a second."
+              {moving
+                ? stopping
+                  ? `The day runs at one hour a second, and stops at ${hhmm(until)}${statuses.some((o) => o.state === "trouble-expected") ? " for your decision" : decision ? " when the late delivery arrives" : " when the last delivery arrives"}.`
+                  : "The day runs at one hour a second."
                 : "The clock is on hold."}
             </p>
+            {!moving && (
+              <button
+                type="button"
+                className={bigButton()}
+                disabled={props.busy}
+                onClick={props.onPlay}
+                data-testid="play-day"
+              >
+                ▶ Play
+              </button>
+            )}
           </>
         )}
       </ActionBar>
