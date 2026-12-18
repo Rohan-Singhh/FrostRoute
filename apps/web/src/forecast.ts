@@ -79,6 +79,51 @@ export function forecastDay(now: Date): string {
   return ist.toISOString().slice(0, 10);
 }
 
+/** The local (IST) date of a moment, YYYY-MM-DD. */
+function istDate(now: Date): string {
+  return new Date(now.getTime() + 5.5 * 3600_000).toISOString().slice(0, 10);
+}
+
+/**
+ * The forecast's title, by the day it covers: this morning until 11:00 IST,
+ * then tomorrow morning.
+ */
+export function forecastTitle(now: Date, day = forecastDay(now)): string {
+  return day === istDate(now)
+    ? "This morning's forecast"
+    : "Tomorrow morning's forecast";
+}
+
+/** "Friday 18 December" for a YYYY-MM-DD date. */
+export function forecastDateLabel(day: string): string {
+  return new Date(`${day}T00:00:00Z`).toLocaleDateString("en-GB", {
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+    timeZone: "UTC",
+  });
+}
+
+/** "10:42 IST": when a forecast was read, in India's time. */
+export function readAtLabel(fetchedAt: string): string {
+  const ist = new Date(new Date(fetchedAt).getTime() + 5.5 * 3600_000);
+  return `${ist.toISOString().slice(11, 16)} IST`;
+}
+
+const HOW_WORDS: Record<How, string> = {
+  closed: "road closed",
+  thick: "thick fog",
+  light: "light fog",
+};
+
+/** "Under 200 m: road closed · under 500 m: thick fog · under 1 km: light fog". */
+export function thresholdsLine(): string {
+  return THRESHOLDS.map(
+    (t, i) =>
+      `${i ? "under" : "Under"} ${t.belowMetres >= 1000 ? `${t.belowMetres / 1000} km` : `${t.belowMetres} m`}: ${HOW_WORDS[t.how]}`,
+  ).join(" · ");
+}
+
 interface OpenMeteoPoint {
   hourly?: { time?: string[]; visibility?: (number | null)[] };
 }

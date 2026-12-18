@@ -121,11 +121,16 @@ export function Overview(props: {
             <br />
             Will the delivery make it?
           </h1>
-          <p className="mt-5 max-w-lg text-lg leading-relaxed text-slate-600">
-            You run the trucks for a distributor between Delhi and Lucknow.
-            Choose where fog hits, see which delivery goes late, and pick the
-            best way to fix it.
-          </p>
+          <div
+            className="mt-5 max-w-lg space-y-1 text-lg leading-relaxed text-slate-700"
+            data-testid="overview-intro"
+          >
+            <p>See a hospital delivery put at risk by winter fog.</p>
+            <p>
+              Compare the plans to save it, with the time and cost of each, and
+              decide which to approve.
+            </p>
+          </div>
           <div className="mt-8 flex flex-wrap items-center gap-4">
             {props.hasRun && props.onContinue ? (
               <>
@@ -193,18 +198,18 @@ export function Overview(props: {
       <div className="mt-14 grid grid-cols-[repeat(auto-fit,minmax(240px,1fr))] gap-4">
         {[
           [
-            "1. Fog hits a road",
-            "You choose where and how long.",
+            "1. A delivery at risk",
+            "Fog or a breakdown makes the hospital's blankets late.",
             "text-rose-600",
           ],
           [
-            "2. See what goes late",
-            "Worked out instantly, on real roads.",
+            "2. The options",
+            "Each plan shows when it arrives and what it costs.",
             "text-amber-600",
           ],
           [
-            "3. Pick a fix",
-            "Each option shows the time and the cost.",
+            "3. Your decision",
+            "Choose a plan, approve it and watch it happen.",
             "text-emerald-600",
           ],
         ].map(([title, text, colour]) => (

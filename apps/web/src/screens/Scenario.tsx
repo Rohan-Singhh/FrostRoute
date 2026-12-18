@@ -1,7 +1,6 @@
 import { useState, type ReactNode } from "react";
 import {
   HORIZON_MINUTE,
-  type BreakdownCause,
   type FogEffect,
   type NetworkSnapshot,
   type RunView,
@@ -20,8 +19,23 @@ import {
   FORECAST_SOURCE,
   FORECAST_URL,
   fetchForecast,
+  forecastDateLabel,
+  forecastDay,
+  forecastTitle,
+  readAtLabel,
+  thresholdsLine,
   type Forecast,
 } from "../forecast";
+import {
+  dayPresets,
+  defaultSetup,
+  eventStart,
+  matchPreset,
+  type DayHow,
+  type DaySetup,
+  type FogPick,
+  type PresetId,
+} from "../presets";
 import { ActionBar, bigButton } from "../ui";
 
 /** Plain words for each fog belt. Belts without a line show their name only. */
@@ -45,7 +59,7 @@ const BELTS: Record<string, { title: string; text: string }> = {
 };
 const ORDER = ["FOG-AGE", "FOG-YEW", "FOG-ELK", "FOG-RHK"];
 
-type How = "closed" | "thick" | "light" | "pileup";
+type How = DayHow;
 const HOW: Record<
   How,
   { label: string; words: string; effect: FogEffect; kind: "fog" | "accident" }
@@ -80,16 +94,6 @@ const HOURS = [2, 4, 6];
 const RULE = WINTER_RULES.rules.find((r) => r.id === "upeida-agra-lucknow");
 const YAMUNA = WINTER_RULES.rules.find((r) => r.id === "yeida-yamuna");
 
-interface FogPick {
-  how: How;
-  hours: number;
-}
-interface Breakdown {
-  vehicleId: string;
-  cause: BreakdownCause;
-  nodeId: string;
-}
-
 const Icon = ({ d, className }: { d: string; className?: string }) => (
   <svg
     width="28"
@@ -112,6 +116,30 @@ const SUN =
 const GAUGE = "M12 14l4-6M3.5 18a9 9 0 1 1 17 0";
 const TRUCK =
   "M1 6h12v10H1zM13 9h5l4 4v3h-9zM5 19a2 2 0 1 0 0-.1M18 19a2 2 0 1 0 0-.1";
+
+const PRESET_LOOK: Record<
+  PresetId,
+  { icon: string; on: string; text: string; tick: string }
+> = {
+  fog: {
+    icon: FOG,
+    on: "border-rose-600 bg-rose-50",
+    text: "text-rose-600",
+    tick: "bg-rose-600",
+  },
+  breakdown: {
+    icon: TRUCK,
+    on: "border-amber-600 bg-amber-50",
+    text: "text-amber-600",
+    tick: "bg-amber-600",
+  },
+  clear: {
+    icon: SUN,
+    on: "border-emerald-600 bg-emerald-50",
+    text: "text-emerald-600",
+    tick: "bg-emerald-600",
+  },
+};
 
 function Section(props: {
   title: string;
@@ -246,16 +274,26 @@ export function Scenario(props: {
     (a, b) =>
       ((ORDER.indexOf(a.id) + 99) % 99) - ((ORDER.indexOf(b.id) + 99) % 99),
   );
-  const [picked, setPicked] = useState<Record<string, FogPick>>(() => {
-    const first: Record<string, FogPick> = {};
-    if (zones.some((z) => z.id === "FOG-AGE")) {
-      first["FOG-AGE"] = { how: "closed", hours: 6 };
-    }
-    return first;
-  });
-  const [rule, setRule] = useState(false);
+  // The day opens on the fog preset: one click on Start the day plays it.
+  const [setup, setSetup] = useState<DaySetup>(() => defaultSetup(live));
+  const { picked, rule, breakdown } = setup;
+  const setPicked = (
+    f: (p: Record<string, FogPick>) => Record<string, FogPick>,
+  ) => setSetup((d) => ({ ...d, picked: f(d.picked) }));
+  const setRule = (f: (r: boolean) => boolean) =>
+    setSetup((d) => ({ ...d, rule: f(d.rule) }));
+  const setBreakdown = (
+    f:
+      | DaySetup["breakdown"]
+      | ((b: DaySetup["breakdown"]) => DaySetup["breakdown"]),
+  ) =>
+    setSetup((d) => ({
+      ...d,
+      breakdown: typeof f === "function" ? f(d.breakdown) : f,
+    }));
   const trucks = trucksOnTrips(live, minute);
-  const [breakdown, setBreakdown] = useState<Breakdown | null>(null);
+  const presets = dayPresets(live, minute, hhmm);
+  const preset: PresetId | null = matchPreset(presets, setup);
   const [forecast, setForecast] = useState<
     | { state: "idle" }
     | { state: "loading" }
@@ -265,7 +303,7 @@ export function Scenario(props: {
   // One event ID per event, kept for a retry so nothing is ever added twice.
   const [pending, setPending] = useState<DayEvent[] | null>(null);
   const ended = minute >= HORIZON_MINUTE;
-  const start = Math.min(HORIZON_MINUTE - 1, Math.ceil(minute));
+  const start = eventStart(minute);
   const endOf = (hours: number) => Math.min(HORIZON_MINUTE, start + hours * 60);
   const chosen = zones.filter((z) => picked[z.id]);
   const clear = chosen.length === 0 && !rule && !breakdown;
@@ -328,7 +366,17 @@ export function Scenario(props: {
     edit();
     const next: Record<string, FogPick> = {};
     for (const b of data.belts) if (b.pick) next[b.zoneId] = b.pick;
-    setPicked(next);
+    setPicked(() => next);
+  }
+  function choose(id: PresetId) {
+    const p = presets.find((x) => x.id === id);
+    if (!p) return;
+    edit();
+    setSetup({
+      picked: { ...p.setup.picked },
+      rule: p.setup.rule,
+      breakdown: p.setup.breakdown && { ...p.setup.breakdown },
+    });
   }
 
   async function begin() {
@@ -395,245 +443,334 @@ export function Scenario(props: {
           What happens on the road today?
         </h1>
         <p className="mt-2 text-lg text-slate-700">
-          It&apos;s {hhmm(minute)}.{" "}
+          It&apos;s {hhmm(minute)}
           {minute === 0
-            ? `${trucks.length} trucks have deliveries today, and ${live.vehicles.length - trucks.length} wait at their warehouses as spares.`
-            : "The trucks are on their way."}{" "}
-          Add what goes wrong (as many things as you like), or pick a clear day.
+            ? " and the trucks are setting off."
+            : " and the trucks are on their way."}{" "}
+          Pick a day, then start it.
         </p>
 
-        <section
-          className="mt-6 rounded-2xl border border-sky-200 bg-sky-50 p-5"
-          data-testid="forecast"
+        <div
+          className="mt-6 grid grid-cols-[repeat(auto-fit,minmax(min(280px,100%),1fr))] gap-3"
+          role="group"
+          aria-label="Ready-made days"
         >
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="min-w-0 flex-[1_1_420px]">
-              <p className="text-lg font-bold">
-                Today&apos;s real fog forecast
-              </p>
-              <p className="text-[15px] text-slate-700">
-                Visibility for each belt of road this morning, from the{" "}
-                <a
-                  href={FORECAST_URL}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="text-sky-800 underline"
-                >
-                  {FORECAST_SOURCE}
-                </a>
-                . Under 200 m closes the road, under 500 m is thick fog and
-                under 1 km is light fog.
-              </p>
-            </div>
-            <button
-              type="button"
-              className="min-h-11 cursor-pointer rounded-xl border border-sky-700 bg-white px-4 font-semibold text-sky-900 disabled:opacity-50"
-              disabled={forecast.state === "loading"}
-              onClick={() => void loadForecast()}
-              data-testid="load-forecast"
+          {presets.map((p) => {
+            const on = preset === p.id;
+            const look = PRESET_LOOK[p.id];
+            return (
+              <button
+                key={p.id}
+                type="button"
+                aria-pressed={on}
+                onClick={() => choose(p.id)}
+                data-testid={`preset-${p.id}`}
+                data-picked={on}
+                className={`flex min-h-36 cursor-pointer flex-col gap-2 rounded-2xl p-5 text-left ${
+                  on
+                    ? `border-2 ${look.on}`
+                    : "border border-line bg-white hover:border-slate-400"
+                }`}
+              >
+                <span className="flex items-start gap-3">
+                  <Icon d={look.icon} className={`flex-none ${look.text}`} />
+                  <span className="min-w-0 flex-1 text-lg leading-snug font-bold">
+                    {p.title}
+                  </span>
+                  <span
+                    className={`flex size-7 flex-none items-center justify-center rounded-full text-white ${
+                      on ? look.tick : "border-2 border-slate-300"
+                    }`}
+                    aria-hidden="true"
+                  >
+                    {on ? "✓" : ""}
+                  </span>
+                </span>
+                <span className="text-[15px] text-slate-700">{p.text}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        <details
+          className="group mt-6 rounded-2xl border border-line bg-white"
+          data-testid="customise-day"
+        >
+          <summary
+            className="flex min-h-14 cursor-pointer list-none items-center gap-3 px-5 py-3 [&::-webkit-details-marker]:hidden"
+            data-testid="customise"
+          >
+            <span
+              className="text-slate-500 transition-transform group-open:rotate-90"
+              aria-hidden="true"
             >
-              {forecast.state === "loading"
-                ? "Loading…"
-                : forecast.state === "ready"
-                  ? "Load again"
-                  : "Load the forecast"}
-            </button>
-          </div>
-          {forecast.state === "error" && (
-            <p className="mt-3 text-[15px] text-amber-800" role="alert">
-              Couldn&apos;t load the forecast: {forecast.message}. Pick the fog
-              yourself below.
-            </p>
-          )}
-          {forecast.state === "ready" && (
-            <div className="mt-3" data-testid="forecast-result">
-              <ul className="grid gap-1.5 text-[15px]">
-                {forecast.data.belts.map((b) => {
-                  const worst = Math.min(...b.visibility.slice(0, 6));
-                  return (
-                    <li key={b.zoneId} className="flex flex-wrap gap-x-2">
-                      <b>{name(b.zoneId)}:</b>
-                      <span>
-                        {Number.isFinite(worst)
-                          ? `lowest ${worst >= 1000 ? `${(worst / 1000).toFixed(1)} km` : `${Math.round(worst)} m`} between 05:00 and 11:00`
-                          : "no reading"}
-                      </span>
-                      <span className="font-semibold">
-                        →{" "}
-                        {b.pick
-                          ? `${HOW[b.pick.how].label.toLowerCase()} for ${b.pick.hours} hours`
-                          : "clear"}
-                      </span>
-                    </li>
-                  );
-                })}
-              </ul>
-              <div className="mt-3 flex flex-wrap items-center gap-3">
+              ▸
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block text-lg font-bold">Customise the day</span>
+              <span className="block text-[15px] text-slate-600">
+                Choose the roads, how bad and how long, the real forecast, the
+                speed limit or a breakdown, or combine them.
+              </span>
+            </span>
+            {preset === null && (
+              <span
+                className="flex-none rounded-full bg-amber-100 px-3 py-1 text-sm font-semibold text-amber-800"
+                data-testid="custom-day"
+              >
+                Custom
+              </span>
+            )}
+          </summary>
+          <div className="border-t border-slate-200 px-3 pb-6 sm:px-5">
+            <section
+              className="mt-6 rounded-2xl border border-sky-200 bg-sky-50 p-5"
+              data-testid="forecast"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="min-w-0 flex-[1_1_420px]">
+                  <p className="text-lg font-bold" data-testid="forecast-title">
+                    {forecast.state === "ready"
+                      ? forecastTitle(
+                          new Date(forecast.data.fetchedAt),
+                          forecast.data.day,
+                        )
+                      : forecastTitle(new Date())}
+                  </p>
+                  <p className="text-[15px] text-slate-700">
+                    Real visibility for each belt of road on{" "}
+                    {forecastDateLabel(
+                      forecast.state === "ready"
+                        ? forecast.data.day
+                        : forecastDay(new Date()),
+                    )}{" "}
+                    from 05:00, from the{" "}
+                    <a
+                      href={FORECAST_URL}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="text-sky-800 underline"
+                    >
+                      {FORECAST_SOURCE}
+                    </a>
+                    .
+                  </p>
+                  <p className="mt-1 text-sm text-slate-600">
+                    {thresholdsLine()}.
+                  </p>
+                </div>
                 <button
                   type="button"
-                  className="min-h-11 cursor-pointer rounded-xl bg-sky-800 px-4 font-semibold text-white"
-                  onClick={() => applyForecast(forecast.data)}
-                  data-testid="use-forecast"
+                  className="min-h-11 cursor-pointer rounded-xl border border-sky-700 bg-white px-4 font-semibold text-sky-900 disabled:opacity-50"
+                  disabled={forecast.state === "loading"}
+                  onClick={() => void loadForecast()}
+                  data-testid="load-forecast"
                 >
-                  Use this forecast
+                  {forecast.state === "loading"
+                    ? "Loading…"
+                    : forecast.state === "ready"
+                      ? "Load again"
+                      : "Load the forecast"}
                 </button>
-                <span className="text-sm text-slate-600">
-                  Forecast for {forecast.data.day}, read at{" "}
-                  {new Date(forecast.data.fetchedAt).toLocaleTimeString()}.
-                </span>
               </div>
-            </div>
-          )}
-        </section>
+              {forecast.state === "error" && (
+                <p className="mt-3 text-[15px] text-amber-800" role="alert">
+                  Couldn&apos;t load the forecast: {forecast.message}. Pick the
+                  fog yourself below.
+                </p>
+              )}
+              {forecast.state === "ready" && (
+                <div className="mt-3" data-testid="forecast-result">
+                  <ul className="grid gap-1.5 text-[15px]">
+                    {forecast.data.belts.map((b) => {
+                      const worst = Math.min(...b.visibility.slice(0, 6));
+                      return (
+                        <li key={b.zoneId} className="flex flex-wrap gap-x-2">
+                          <b>{name(b.zoneId)}:</b>
+                          <span>
+                            {Number.isFinite(worst)
+                              ? `lowest ${worst >= 1000 ? `${(worst / 1000).toFixed(1)} km` : `${Math.round(worst)} m`} between 05:00 and 11:00`
+                              : "no reading"}
+                          </span>
+                          <span className="font-semibold">
+                            →{" "}
+                            {b.pick
+                              ? `${HOW[b.pick.how].label.toLowerCase()} for ${b.pick.hours} hours`
+                              : "clear"}
+                          </span>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                  <div className="mt-3 flex flex-wrap items-center gap-3">
+                    <button
+                      type="button"
+                      className="min-h-11 cursor-pointer rounded-xl bg-sky-800 px-4 font-semibold text-white"
+                      onClick={() => applyForecast(forecast.data)}
+                      data-testid="use-forecast"
+                    >
+                      Use this forecast
+                    </button>
+                    <span
+                      className="text-sm text-slate-600"
+                      data-testid="forecast-read"
+                    >
+                      Forecast for {forecastDateLabel(forecast.data.day)}, read
+                      at {readAtLabel(forecast.data.fetchedAt)}.
+                    </span>
+                  </div>
+                </div>
+              )}
+            </section>
 
-        <Section
-          title="Fog and pile-ups"
-          hint="Pick one or more roads. Each can have its own kind of trouble and length."
-        >
-          <div className="grid grid-cols-[repeat(auto-fit,minmax(min(360px,100%),1fr))] items-start gap-3">
-            {zones.map((z) => {
-              const p = picked[z.id];
-              return (
+            <Section
+              title="Fog and pile-ups"
+              hint="Pick one or more roads. Each can have its own kind of trouble and length."
+            >
+              <div className="grid grid-cols-[repeat(auto-fit,minmax(min(360px,100%),1fr))] items-start gap-3">
+                {zones.map((z) => {
+                  const p = picked[z.id];
+                  return (
+                    <Toggle
+                      key={z.id}
+                      picked={Boolean(p)}
+                      onToggle={() => toggle(z.id)}
+                      icon={FOG}
+                      title={name(z.id)}
+                      text={BELTS[z.id]?.text ?? z.name}
+                      tone="red"
+                      testId={`belt-${z.id}`}
+                    >
+                      {p && (
+                        <>
+                          <Segments
+                            label="What happens?"
+                            options={HOWS.map((k) => ({
+                              value: k,
+                              label: HOW[k].label,
+                            }))}
+                            value={p.how}
+                            onChange={(how) => set(z.id, { how })}
+                            testId={`how-${z.id}`}
+                          />
+                          <Segments
+                            label="For how long?"
+                            options={HOURS.map((h) => ({
+                              value: h,
+                              label: `${h} hours`,
+                            }))}
+                            value={p.hours}
+                            onChange={(hours) => set(z.id, { hours })}
+                            testId={`hours-${z.id}`}
+                          />
+                        </>
+                      )}
+                    </Toggle>
+                  );
+                })}
+              </div>
+            </Section>
+
+            {RULE && (
+              <Section
+                title="Rules in force"
+                hint="Limits the expressway authorities set for the fog season."
+              >
                 <Toggle
-                  key={z.id}
-                  picked={Boolean(p)}
-                  onToggle={() => toggle(z.id)}
-                  icon={FOG}
-                  title={name(z.id)}
-                  text={BELTS[z.id]?.text ?? z.name}
-                  tone="red"
-                  testId={`belt-${z.id}`}
+                  picked={rule}
+                  onToggle={() => {
+                    edit();
+                    setRule((r) => !r);
+                  }}
+                  icon={GAUGE}
+                  title="Fog-season speed limit for trucks"
+                  text={`Trucks are limited to ${RULE.limitKmh} km/h on the Agra–Lucknow Expressway (${RULE.authority}, until 15 Feb), down from the 55 km/h the network assumes.${YAMUNA ? ` The Yamuna Expressway's ${YAMUNA.limitKmh} km/h truck limit is above that, so it changes nothing here.` : ""}`}
+                  tone="amber"
+                  testId="rule-speed-limit"
+                />
+              </Section>
+            )}
+
+            {trucks.length > 0 && (
+              <Section
+                title="Truck trouble"
+                hint="A truck on its way can break down. It stops where it is until a mechanic fixes it."
+                testId="truck-trouble"
+              >
+                <Toggle
+                  picked={Boolean(breakdown)}
+                  onToggle={() => {
+                    if (breakdown) {
+                      edit();
+                      setBreakdown(null);
+                    } else pickTruck(trucks[0]!.id);
+                  }}
+                  icon={TRUCK}
+                  title="A truck breaks down"
+                  text="A burst tyre, a dead battery on a cold morning, or an engine failure."
+                  tone="amber"
+                  testId="breakdown"
                 >
-                  {p && (
+                  {breakdown && (
                     <>
                       <Segments
-                        label="What happens?"
-                        options={HOWS.map((k) => ({
-                          value: k,
-                          label: HOW[k].label,
+                        label="Which truck?"
+                        options={trucks.map((t) => ({
+                          value: t.id,
+                          label: t.name,
                         }))}
-                        value={p.how}
-                        onChange={(how) => set(z.id, { how })}
-                        testId={`how-${z.id}`}
+                        value={breakdown.vehicleId}
+                        onChange={pickTruck}
+                        testId="breakdown-truck"
                       />
                       <Segments
-                        label="For how long?"
-                        options={HOURS.map((h) => ({
-                          value: h,
-                          label: `${h} hours`,
+                        label="What happens?"
+                        options={CAUSES.map((c) => ({
+                          value: c,
+                          label: `${BREAKDOWNS.causes[c].label} (about ${duration(BREAKDOWNS.causes[c].repairMinutes)})`,
                         }))}
-                        value={p.hours}
-                        onChange={(hours) => set(z.id, { hours })}
-                        testId={`hours-${z.id}`}
+                        value={breakdown.cause}
+                        onChange={(cause) => {
+                          edit();
+                          setBreakdown({ ...breakdown, cause });
+                        }}
+                        testId="breakdown-cause"
+                      />
+                      <Segments
+                        label="Where? (places still ahead on its route)"
+                        options={places.map((p) => ({
+                          value: p.nodeId,
+                          label: `${p.name} · ${hhmm(p.minute)}`,
+                        }))}
+                        value={breakdown.nodeId}
+                        onChange={(nodeId) => {
+                          edit();
+                          setBreakdown({ ...breakdown, nodeId });
+                        }}
+                        testId="breakdown-place"
                       />
                     </>
                   )}
                 </Toggle>
-              );
-            })}
-          </div>
-        </Section>
+              </Section>
+            )}
 
-        {RULE && (
-          <Section
-            title="Rules in force"
-            hint="Limits the expressway authorities set for the fog season."
-          >
-            <Toggle
-              picked={rule}
-              onToggle={() => {
-                edit();
-                setRule((r) => !r);
-              }}
-              icon={GAUGE}
-              title="Fog-season speed limit for trucks"
-              text={`Trucks are limited to ${RULE.limitKmh} km/h on the Agra–Lucknow Expressway (${RULE.authority}, until 15 Feb), down from the 55 km/h the network assumes.${YAMUNA ? ` The Yamuna Expressway's ${YAMUNA.limitKmh} km/h truck limit is above that, so it changes nothing here.` : ""}`}
-              tone="amber"
-              testId="rule-speed-limit"
-            />
-          </Section>
-        )}
-
-        {trucks.length > 0 && (
-          <Section
-            title="Truck trouble"
-            hint="A truck on its way can break down. It stops where it is until a mechanic fixes it."
-            testId="truck-trouble"
-          >
-            <Toggle
-              picked={Boolean(breakdown)}
-              onToggle={() => {
-                if (breakdown) {
+            <Section title="Or nothing goes wrong">
+              <Toggle
+                picked={clear}
+                onToggle={() => {
                   edit();
-                  setBreakdown(null);
-                } else pickTruck(trucks[0]!.id);
-              }}
-              icon={TRUCK}
-              title="A truck breaks down"
-              text="A burst tyre, a dead battery on a cold morning, or an engine failure."
-              tone="amber"
-              testId="breakdown"
-            >
-              {breakdown && (
-                <>
-                  <Segments
-                    label="Which truck?"
-                    options={trucks.map((t) => ({
-                      value: t.id,
-                      label: t.name,
-                    }))}
-                    value={breakdown.vehicleId}
-                    onChange={pickTruck}
-                    testId="breakdown-truck"
-                  />
-                  <Segments
-                    label="What happens?"
-                    options={CAUSES.map((c) => ({
-                      value: c,
-                      label: `${BREAKDOWNS.causes[c].label} (about ${duration(BREAKDOWNS.causes[c].repairMinutes)})`,
-                    }))}
-                    value={breakdown.cause}
-                    onChange={(cause) => {
-                      edit();
-                      setBreakdown({ ...breakdown, cause });
-                    }}
-                    testId="breakdown-cause"
-                  />
-                  <Segments
-                    label="Where? (places still ahead on its route)"
-                    options={places.map((p) => ({
-                      value: p.nodeId,
-                      label: `${p.name} · ${hhmm(p.minute)}`,
-                    }))}
-                    value={breakdown.nodeId}
-                    onChange={(nodeId) => {
-                      edit();
-                      setBreakdown({ ...breakdown, nodeId });
-                    }}
-                    testId="breakdown-place"
-                  />
-                </>
-              )}
-            </Toggle>
-          </Section>
-        )}
-
-        <Section title="Or nothing goes wrong">
-          <Toggle
-            picked={clear}
-            onToggle={() => {
-              edit();
-              setPicked({});
-              setRule(false);
-              setBreakdown(null);
-            }}
-            icon={SUN}
-            title="No fog today"
-            text="A clear day with no trouble. Watch every delivery arrive on time."
-            tone="green"
-            testId="belt-clear"
-          />
-        </Section>
+                  setSetup({ picked: {}, rule: false, breakdown: null });
+                }}
+                icon={SUN}
+                title="No fog today"
+                text="A clear day with no trouble. Watch every delivery arrive on time."
+                tone="green"
+                testId="belt-clear"
+              />
+            </Section>
+          </div>
+        </details>
 
         {ended && (
           <p className="mt-4 text-amber-700">
@@ -643,6 +780,11 @@ export function Scenario(props: {
       </main>
       <ActionBar>
         <div className="min-w-0 flex-1 text-base" data-testid="weather-summary">
+          {preset === null && (
+            <span className="mr-2 rounded-full bg-amber-100 px-2.5 py-0.5 text-sm font-semibold text-amber-800">
+              Custom day
+            </span>
+          )}
           {clear ? (
             <b>A clear day, nothing goes wrong</b>
           ) : summary.length === 1 ? (
