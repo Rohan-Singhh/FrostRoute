@@ -117,7 +117,7 @@ export function stockRejections(
           : "";
       out.push({
         code: "stock-short",
-        message: `${place} has ${have} units ${state}${held}; the plan needs ${units}.`,
+        message: `${place} has ${have} cartons ${state}${held}; the plan needs ${units}.`,
       });
     }
   }
@@ -168,7 +168,7 @@ export function storageRejections(
   if (load.units > room) {
     out.push({
       code: "capacity",
-      message: `${place} has room for ${Math.max(0, room)} more units; the load is ${load.units}.`,
+      message: `${place} has room for ${Math.max(0, room)} more cartons; the load is ${load.units}.`,
     });
   }
   const unload = handlingMinutes(
@@ -207,7 +207,7 @@ export function substitutionRejections(
   if (!s.skus.find((k) => k.id === order.skuId)?.interchangeable) {
     out.push({
       code: "not-substitutable",
-      message: `The order needs the exact units it was sent; ${skuName(s, order.skuId)} cannot come from another warehouse.`,
+      message: `The order needs the exact cartons it was sent; ${skuName(s, order.skuId)} cannot come from another warehouse.`,
     });
   }
   const w = s.warehouses.find((r) => r.locationId === warehouseId);
@@ -259,7 +259,7 @@ export function vehicleRejections(
   ) {
     out.push({
       code: "capacity",
-      message: `${v.name} cannot carry ${units} units.`,
+      message: `${v.name} cannot carry ${units} cartons.`,
     });
   }
   return out;
@@ -557,12 +557,12 @@ export function orderRejections(
     if (units < order.quantity) {
       out.push({
         code: "incomplete",
-        message: `The plan delivers ${units} of the ${order.quantity} units ordered; the order must arrive in full.`,
+        message: `The plan delivers ${units} of the ${order.quantity} cartons ordered; the order must arrive in full.`,
       });
     } else if (units > order.quantity) {
       out.push({
         code: "invalid",
-        message: `The plan would deliver ${units} units for an order of ${order.quantity}.`,
+        message: `The plan would deliver ${units} cartons for an order of ${order.quantity}.`,
       });
     }
     if (!order.divisible && kept.length + added.length > 1) {

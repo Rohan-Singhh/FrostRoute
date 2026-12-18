@@ -148,12 +148,12 @@ function HowStoring(props: { ops: WarehouseOps }) {
     [
       "Unloading",
       ops.unloadSecondsPerUnit,
-      `${ops.unloadSecondsPerUnit.value} seconds a unit`,
+      `${ops.unloadSecondsPerUnit.value} seconds a carton`,
     ],
     [
       "Loading",
       ops.loadSecondsPerUnit,
-      `${ops.loadSecondsPerUnit.value} seconds a unit`,
+      `${ops.loadSecondsPerUnit.value} seconds a carton`,
     ],
     [
       "Storage time",
@@ -169,7 +169,7 @@ function HowStoring(props: { ops: WarehouseOps }) {
         its route first), within that warehouse&apos;s receiving hours and
         space; another warehouse with enough free stock, permission to supply
         other sites&apos; orders and a free truck of its own sends the same
-        number of units to the customer by a route with no closed road. Stock
+        number of cartons to the customer by a route with no closed road. Stock
         set aside for other orders is never used. The diverted truck pays only
         for roads off its route; the distance it no longer drives is not counted
         as a saving, because its trip home then differs and is not modelled. The
@@ -216,7 +216,7 @@ function StorageStep(props: {
   const { st, n, at } = props;
   return (
     <li>
-      {n.truck(st.vehicleId)} takes its {st.units} units to{" "}
+      {n.truck(st.vehicleId)} takes its {st.units} cartons to{" "}
       {n.name(st.warehouseId)}, arriving {at(st.arriveMinute)}. They are
       unloaded ({duration(st.unloadMinutes)}
       {st.unloadStartMinute > st.arriveMinute &&
@@ -227,7 +227,7 @@ function StorageStep(props: {
   );
 }
 
-/** A warehouse sending units to the customer on its own truck. */
+/** A warehouse sending cartons to the customer on its own truck. */
 function SupplyStep(props: {
   sp: Supply;
   n: ReturnType<typeof namesFor>;
@@ -236,7 +236,7 @@ function SupplyStep(props: {
   const { sp, n, at } = props;
   return (
     <li>
-      {n.name(sp.warehouseId)} loads {sp.units} units from its free stock onto{" "}
+      {n.name(sp.warehouseId)} loads {sp.units} cartons from its free stock onto{" "}
       {n.truck(sp.vehicleId)} ({duration(sp.loadMinutes)}, from{" "}
       {at(sp.loadStartMinute)}), which leaves at {at(sp.departMinute)} and
       reaches {n.customer} at {at(sp.arriveMinute)}.
@@ -282,7 +282,7 @@ function SplitSteps(props: {
         ))}
       </ol>
       <p className="mt-1">
-        Together they send {total} units; the order arrives with the later
+        Together they send {total} cartons; the order arrives with the later
         truck.
       </p>
     </div>
@@ -314,11 +314,11 @@ function PickupSteps(props: {
     <div className="mt-1 text-xs text-slate-700" data-testid="pickup">
       <ol className="list-decimal pl-5">
         <li>
-          {cargo} takes its {p.cargo.units} units to {hub}, arriving{" "}
+          {cargo} takes its {p.cargo.units} cartons to {hub}, arriving{" "}
           {at(p.cargo.arriveMinute)}.
         </li>
         <li>
-          {passing}, on its way to {dest} with {p.carrier.units} units of its
+          {passing}, on its way to {dest} with {p.carrier.units} cartons of its
           own, reaches {hub} at {at(p.carrier.arriveHubMinute)}. From{" "}
           {at(p.transfer.startMinute)} the load is moved across: unloading{" "}
           {duration(p.transfer.unloadMinutes)}, loading{" "}
@@ -326,7 +326,7 @@ function PickupSteps(props: {
           first.
         </li>
         <li>
-          {passing} delivers the {p.cargo.units} units to {n.customer} at{" "}
+          {passing} delivers the {p.cargo.units} cartons to {n.customer} at{" "}
           {at(p.deliverMinute)}, then reaches {dest} at{" "}
           {at(p.carrier.arriveMinute)} instead of{" "}
           {at(p.carrier.plannedArriveMinute)}
@@ -338,7 +338,7 @@ function PickupSteps(props: {
         {p.legs
           .map(
             (l) =>
-              `${n.name(l.fromId)} to ${n.name(l.toId)} ${l.units} units, ${kg(l.grams)}`,
+              `${n.name(l.fromId)} to ${n.name(l.toId)} ${l.units} cartons, ${kg(l.grams)}`,
           )
           .join("; ")}
         . It takes {kg(p.capacityGrams)}.

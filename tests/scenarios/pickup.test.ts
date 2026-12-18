@@ -250,7 +250,7 @@ describe("a passing truck takes an extra stop", () => {
     expect(found.notOffered).toContainEqual({
       strategy: "split",
       reason:
-        "The order needs the exact units it was sent, so no other warehouse can supply part of it.",
+        "The order needs the exact cartons it was sent, so no other warehouse can supply part of it.",
     });
   });
 

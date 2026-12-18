@@ -56,6 +56,8 @@ describe("decision text", () => {
         >[1],
         move,
       ),
-    ).toBe("When Truck 1 reaches Warehouse B, its 100 units are stored there.");
+    ).toBe(
+      "When Truck 1 reaches Warehouse B, its 100 cartons are stored there.",
+    );
   });
 });

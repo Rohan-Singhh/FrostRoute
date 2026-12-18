@@ -4,7 +4,7 @@ import type {
 } from "../../../../packages/contracts/src/index";
 import type { MovementEvent } from "../../../../packages/engine/src/index";
 import { clockAt } from "../format";
-import { describeFog } from "../fog";
+import { eventLabel } from "../events";
 
 interface Line {
   key: string;
@@ -36,7 +36,7 @@ export function EventLog({
     locationId?: string;
   }) => {
     const x = shipment.get(e.shipmentId ?? "");
-    const load = x ? `${x.quantity} units` : (e.shipmentId ?? "its load");
+    const load = x ? `${x.quantity} cartons` : (e.shipmentId ?? "its load");
     const where = name.get(e.locationId ?? "") ?? e.locationId;
     const who = truck.get(e.vehicleId ?? "") ?? e.vehicleId;
     return e.kind === "departed"
@@ -51,10 +51,13 @@ export function EventLog({
     "speed-limit": "Speed limit in force",
     breakdown: "Breakdown reported",
   };
-  const fog = (kind: string, id?: string) => {
+  // Worded as it stood when it was reported: a breakdown still ahead is
+  // "expected", fog already on is "closed until".
+  const hhmm = (m: number) => at(m).replace(/ .*$/, "");
+  const fog = (kind: string, minute: number, id?: string) => {
     const d = live.disruptions.find((x) => x.id === id);
     return d
-      ? `${REPORTED[kind] ?? "Event reported"}. ${describeFog(d, live, at)}`
+      ? `${REPORTED[kind] ?? "Event reported"}. ${eventLabel(live, d, minute, hhmm).line}`
       : `${REPORTED[kind] ?? "Event reported"} (cleared by a later reset)`;
   };
 
@@ -63,7 +66,7 @@ export function EventLog({
     return r ? `Plan approved: ${r.title}` : "Plan approved";
   };
   const competing = (e: { units?: number; locationId?: string }) =>
-    `Another customer's order (outside this network) set aside ${e.units ?? "some"} units at ${name.get(e.locationId ?? "") ?? e.locationId}`;
+    `Another customer's order (outside this network) set aside ${e.units ?? "some"} cartons at ${name.get(e.locationId ?? "") ?? e.locationId}`;
 
   const lines: Line[] = [
     ...run.events.map((e) => ({
@@ -82,7 +85,7 @@ export function EventLog({
               e.kind === "accident" ||
               e.kind === "speed-limit" ||
               e.kind === "breakdown"
-            ? fog(e.kind, e.disruptionId)
+            ? fog(e.kind, e.minute, e.disruptionId)
             : e.kind === "approved"
               ? approved(e.receiptId)
               : e.kind === "competing-order"

@@ -161,7 +161,7 @@ describe("the worked example", () => {
     expect(sub.rejections).toEqual([
       {
         code: "stock-short",
-        message: "Warehouse D has 0 units available; the plan needs 100.",
+        message: "Warehouse D has 0 cartons available; the plan needs 100.",
       },
     ]);
     const c = compareOptions("ORD-1", WORKED_MINUTE, [...options(s), sub]);

@@ -1,10 +1,21 @@
-import type { NetworkSnapshot } from "../../../packages/contracts/src/index";
+import type {
+  Disruption,
+  NetworkSnapshot,
+} from "../../../packages/contracts/src/index";
 import {
   breakdownWindow,
   routeTimeline,
   vehiclePositions,
   type OrderImpact,
 } from "../../../packages/engine/src/index";
+import {
+  BREAKDOWNS,
+  WINTER_RULES,
+  eventLabel,
+  fogShort,
+  slowedBy,
+  stopReason,
+} from "./events";
 
 /**
  * Plain-language facts about places and trucks, read from the live state:
@@ -48,7 +59,7 @@ export function placeDetails(
   const warehouse = s.warehouses.find((w) => w.locationId === loc.id);
   if (warehouse) {
     for (const row of s.stock.filter((r) => r.warehouseId === loc.id)) {
-      lines.push(`${row.available} units of ${item(row.skuId)} on the shelf`);
+      lines.push(`${row.available} cartons of ${item(row.skuId)} on the shelf`);
       if (row.reserved) {
         lines.push(`${row.reserved} set aside for orders not yet picked up`);
       }
@@ -57,17 +68,17 @@ export function placeDetails(
     const held = s.stock
       .filter((r) => r.warehouseId === loc.id)
       .reduce((n, r) => n + r.available + r.reserved + r.stored, 0);
-    lines.push(`Space used: ${held} of ${warehouse.capacityUnits} units`);
+    lines.push(`Space used: ${held} of ${warehouse.capacityUnits} cartons`);
   }
 
   for (const x of s.shipments.filter((x) => x.originId === loc.id)) {
     if (x.status === "planned") {
       lines.push(
-        `${truck(x.vehicleId)} leaves at ${at(x.departMinute)} with ${x.quantity} for ${name(x.destinationId)}`,
+        `${truck(x.vehicleId)} leaves at ${at(x.departMinute)} with ${x.quantity} cartons for ${name(x.destinationId)}`,
       );
     } else {
       lines.push(
-        `${truck(x.vehicleId)} left at ${at(x.departMinute)} with ${x.quantity} for ${name(x.destinationId)}`,
+        `${truck(x.vehicleId)} left at ${at(x.departMinute)} with ${x.quantity} cartons for ${name(x.destinationId)}`,
       );
     }
   }
@@ -75,12 +86,12 @@ export function placeDetails(
   for (const order of s.orders.filter((o) => o.customerId === loc.id)) {
     const i = impacts.find((x) => x.orderId === order.id);
     lines.push(
-      `Needs ${order.quantity} units of ${item(order.skuId)} by ${at(order.deadlineMinute)} (${order.deadlineType} deadline)`,
+      `Needs ${order.quantity} cartons of ${item(order.skuId)} by ${at(order.deadlineMinute)} (${order.deadlineType} deadline)`,
     );
     if (!i) lines.push("No delivery planned yet");
     else if (i.delivered) {
       lines.push(
-        `Received ${order.quantity} at ${at(i.revisedEta)}${i.minutesLate ? `, ${i.minutesLate} min late` : ""}`,
+        `Received ${order.quantity} cartons at ${at(i.revisedEta)}${i.minutesLate ? `, ${i.minutesLate} min late` : ""}`,
       );
     } else {
       lines.push(
@@ -105,7 +116,7 @@ export function placeDetails(
   return { name: loc.name, kind: KIND[loc.kind], lines };
 }
 
-/** What each truck is doing: "carrying 100 units for Lucknow city hospital". */
+/** What each truck is doing: "carrying 100 cartons for Lucknow city hospital". */
 export function truckRole(
   s: NetworkSnapshot,
   vehicleId: string,
@@ -121,13 +132,13 @@ export function truckRole(
     (x) => x.vehicleId === v.id && x.status === "in-transit",
   );
   if (moving) {
-    return `carrying ${moving.quantity} units for ${name(moving.destinationId)}`;
+    return `carrying ${moving.quantity} cartons for ${name(moving.destinationId)}`;
   }
   const planned = s.shipments.find(
     (x) => x.vehicleId === v.id && x.status === "planned",
   );
   if (planned) {
-    return `waits at ${name(planned.originId)} to leave at ${at(planned.departMinute)} with ${planned.quantity} units for ${name(planned.destinationId)}`;
+    return `waits at ${name(planned.originId)} to leave at ${at(planned.departMinute)} with ${planned.quantity} cartons for ${name(planned.destinationId)}`;
   }
   const done = s.shipments.some(
     (x) => x.vehicleId === v.id && x.status === "delivered",
@@ -140,7 +151,10 @@ export function truckRole(
 /** What a truck's hover card shows: state, load, destination, arrival. */
 export interface TruckDetails {
   name: string;
-  /** "stuck at Agra warehouse", "on the road", "free at Kanpur DC" */
+  /**
+   * "stopped by fog at Agra warehouse", "broken down at Jewar",
+   * "slowed by fog", "on the road", "free at Kanpur DC"
+   */
   state: string;
   tone: "warn" | "info" | "muted" | "ok";
   /** One line under the state: why, or until when. */
@@ -190,8 +204,8 @@ export function truckDetails(
         ? `, ${impact.minutesLate} min late`
         : "";
     return x.status === "planned"
-      ? `Will carry ${x.quantity} ${item(x.skuId)} to ${name(x.destinationId)}, leaving ${at(x.departMinute)}`
-      : `Carrying ${x.quantity} ${item(x.skuId)} to ${name(x.destinationId)}, arriving ${at(eta)}${late}`;
+      ? `Will carry ${x.quantity} cartons of ${item(x.skuId)} to ${name(x.destinationId)}, leaving ${at(x.departMinute)}`
+      : `Carrying ${x.quantity} cartons of ${item(x.skuId)} to ${name(x.destinationId)}, arriving ${at(eta)}${late}`;
   });
   let state: string;
   let tone: TruckDetails["tone"];
@@ -212,14 +226,10 @@ export function truckDetails(
       !aboard.length,
   );
   if (broken) {
-    const cause = broken.d.cause
-      ? BREAKDOWN_WORDS[broken.d.cause]
-          .replace(/^a /, "A ")
-          .replace(/^engine/, "Engine")
-      : "Breakdown";
     state = `broken down at ${name(broken.d.nodeId ?? v.locationId)}`;
     tone = "warn";
-    note = `${cause}. Expected to be fixed by ${at(Math.ceil(broken.w!.endMinute - 1e-6))}.`;
+    const cause = causeWords(broken.d);
+    note = `${cause[0]!.toUpperCase()}${cause.slice(1)}. Expected to be repaired by ${at(Math.ceil(broken.w!.endMinute - 1e-6))}.`;
   } else if (leftAt && !p?.shipmentId) {
     const w = breakdownWindow(s, leftAt);
     const fixed = !w || minute >= w.endMinute;
@@ -235,16 +245,38 @@ export function truckDetails(
     tone = "info";
     note = `Loading or handing over cartons until ${at(Math.ceil(p.hold.endMinute))}`;
   } else if (p?.hold) {
-    state = `stuck at ${name(p.hold.nodeId)}`;
+    const by = s.disruptions.find((d) => d.id === p.hold!.disruptionId);
     tone = "warn";
-    note = `Waiting for the road to open at ${at(Math.ceil(p.hold.endMinute))}`;
+    if (by?.kind === "breakdown") {
+      state = `broken down at ${name(p.hold.nodeId)}`;
+      note = `Stopped: ${causeWords(by)}. Expected to be repaired by ${at(Math.ceil(p.hold.endMinute - 1e-6))}.`;
+    } else {
+      state = `stopped by ${by?.kind === "accident" ? "a pile-up" : "fog"} at ${name(p.hold.nodeId)}`;
+      note = `The road ahead is closed. Waiting for it to reopen at ${at(Math.ceil(p.hold.endMinute))}.`;
+    }
   } else if (p?.stranded) {
-    state = "stuck on the road";
+    const closure = closedBy(s, p.edgeId, minute);
+    state = `stopped on the road by ${closure?.kind === "accident" ? "a pile-up" : "fog"}`;
     tone = "warn";
-    note = "Its road closed while it was driving; it moves on when it reopens.";
+    note = `Its road closed while it was driving; it moves on when the road reopens${closure ? ` at ${at(Math.ceil(closure.endMinute))}` : ""}.`;
   } else if (p?.shipmentId || aboard.some((x) => x.status === "in-transit")) {
     state = "on the road";
     tone = "info";
+    // Before, during or after: a breakdown ahead, fog or a limit slowing
+    // it now, or a repair just behind it.
+    const slowing = p?.edgeId ? slowingOn(s, p.edgeId, minute) : [];
+    const ahead = breakdowns.find(({ w }) => w && minute < w.startMinute);
+    const done = breakdowns.find(({ w }) => w && minute >= w.endMinute);
+    const hhmm = (m: number) => at(m).replace(/ .*$/, "");
+    if (slowing.length) {
+      state = slowedBy(slowing).toLowerCase();
+      tone = "warn";
+      note = slowNote(slowing, hhmm);
+    } else if (ahead) {
+      note = `${eventLabel(s, ahead.d, minute, hhmm).tag}.`;
+    } else if (done) {
+      note = `${eventLabel(s, done.d, minute, hhmm).tag}.`;
+    }
   } else if (aboard.length) {
     state = `waiting at ${name(p?.atNode ?? v.locationId)}`;
     tone = "muted";
@@ -269,11 +301,92 @@ export function truckDetails(
   };
 }
 
-const BREAKDOWN_WORDS = {
-  "tyre-burst": "a burst tyre",
-  battery: "a dead battery",
-  engine: "engine failure",
-} as const;
+/** A breakdown's cause in lower case: "tyre burst". */
+const causeWords = (d: Disruption | undefined) =>
+  d?.cause ? BREAKDOWNS.causes[d.cause].label.toLowerCase() : "breakdown";
+
+/** Slowdowns in force on a road at a minute: fog or a speed limit. */
+function slowingOn(
+  s: NetworkSnapshot,
+  edgeId: string,
+  minute: number,
+): Disruption[] {
+  return s.disruptions.filter(
+    (d) =>
+      d.effect.type === "slowdown" &&
+      d.edgeIds.includes(edgeId) &&
+      d.startMinute <= minute &&
+      minute < d.endMinute,
+  );
+}
+
+/** The closure in force on a road at a minute, if any. */
+function closedBy(
+  s: NetworkSnapshot,
+  edgeId: string | null | undefined,
+  minute: number,
+): Disruption | undefined {
+  return s.disruptions.find(
+    (d) =>
+      d.effect.type === "closure" &&
+      d.kind !== "breakdown" &&
+      edgeId != null &&
+      d.edgeIds.includes(edgeId) &&
+      d.startMinute <= minute &&
+      minute < d.endMinute,
+  );
+}
+
+/** "Speed limit 50 km/h", from the rule a speed-limit event applies. */
+const limitText = (d: Disruption) => {
+  const rule = WINTER_RULES.rules.find((r) => r.id === d.ruleId);
+  return rule ? `Speed limit ${rule.limitKmh} km/h` : "Speed limit";
+};
+
+/** What slows a truck now: "Thick fog (40%) until 12:00. Speed limit 50 km/h." */
+function slowNote(
+  slowing: readonly Disruption[],
+  hhmm: (minute: number) => string,
+): string {
+  return slowing
+    .map((d) =>
+      d.kind === "speed-limit"
+        ? `${limitText(d)}.`
+        : d.effect.type === "slowdown"
+          ? `${fogShort(d.effect.speedPercent)} until ${hhmm(d.endMinute)}.`
+          : "",
+    )
+    .filter(Boolean)
+    .join(" ");
+}
+
+/**
+ * Why a truck stands still at a minute, by cause, for the figures:
+ * broken down, or stopped by fog or a pile-up. Null when it is driving,
+ * loading, parked or done.
+ */
+export function stoppedBy(
+  s: NetworkSnapshot,
+  vehicleId: string,
+  minute: number,
+): "breakdown" | "fog" | "pile-up" | null {
+  const broken = s.disruptions.some((d) => {
+    if (d.kind !== "breakdown" || d.vehicleId !== vehicleId) return false;
+    const w = breakdownWindow(s, d);
+    return w !== null && w.startMinute <= minute && minute < w.endMinute;
+  });
+  if (broken) return "breakdown";
+  const p = vehiclePositions(s, minute).get(vehicleId);
+  if (!p) return null;
+  const d = p.hold?.disruptionId
+    ? s.disruptions.find((x) => x.id === p.hold!.disruptionId)
+    : p.stranded
+      ? closedBy(s, p.edgeId, minute)
+      : undefined;
+  if (!d) return p.stranded ? "fog" : null;
+  if (d.kind === "breakdown") return "breakdown";
+  return d.kind === "accident" ? "pile-up" : "fog";
+}
 
 /** Why a truck holds at a node, in plain words. */
 function holdWhy(
@@ -286,7 +399,7 @@ function holdWhy(
     return collect ? "waiting for the load" : "waiting for its plan to start";
   }
   if (d.kind === "breakdown") {
-    return `${d.cause ? BREAKDOWN_WORDS[d.cause] : "a breakdown"}. It stands here until a mechanic fixes it`;
+    return `${causeWords(d)}. It stands here until a mechanic repairs it`;
   }
   if (d.kind === "accident") return "a pile-up has closed the road ahead";
   return "the road ahead is closed by fog";
@@ -384,11 +497,12 @@ export function journey(
       });
       steps.push({
         minute: h.endMinute,
-        text: `The road opens. Drives on from ${name(h.nodeId)}`,
+        text: `The road reopens. Drives on from ${name(h.nodeId)}`,
       });
     }
   }
-  // Fog that slows the trip: the first stretch driven while it is on.
+  // Fog or a speed limit that slows the trip: the first stretch driven
+  // while it is on.
   for (const d of s.disruptions) {
     if (d.effect.type !== "slowdown" || !t.disruptionIds.includes(d.id)) {
       continue;
@@ -402,7 +516,10 @@ export function journey(
     if (leg) {
       steps.push({
         minute: Math.max(leg.startMinute, d.startMinute),
-        text: `Slows down in thick fog after ${name(leg.fromNode)} (${d.effect.speedPercent}% speed)`,
+        text:
+          d.kind === "speed-limit"
+            ? `Slowed by the speed limit after ${name(leg.fromNode)} (${limitText(d).replace(/^Speed limit /, "")})`
+            : `Slowed by ${fogShort(d.effect.speedPercent).toLowerCase()} after ${name(leg.fromNode)}`,
       });
     }
   }
@@ -415,16 +532,17 @@ export function journey(
     if (town) steps.push({ minute: l.endMinute, text: `Passes ${town}` });
   }
   const sku = s.skus.find((k) => k.id === x.skuId)?.name ?? "";
-  const item = sku.split(/[,(]/)[0]!.trim().toLowerCase() || "cartons";
+  const item = sku.split(/[,(]/)[0]!.trim().toLowerCase();
+  const load = `${x.quantity} cartons${item ? ` of ${item}` : ""}`;
   steps.push({
     minute: t.arriveMinute,
     text: !isPlace(x.destinationId)
-      ? `Stops at ${name(x.destinationId)} with its ${x.quantity} ${item}, waiting for the relief truck`
+      ? `Stops at ${name(x.destinationId)} with its ${x.quantity} cartons, waiting for the relief truck`
       : x.receiveAs === "stored"
-        ? `Drops its ${x.quantity} ${item} at ${name(x.destinationId)}, where they are stored`
+        ? `Drops its ${x.quantity} cartons at ${name(x.destinationId)}, where they are stored`
         : x.collect && x.orderId === undefined
-          ? `Brings the ${x.quantity} ${item} back to ${name(x.destinationId)}, where they go back on the shelf`
-          : `Delivers ${x.quantity} ${item} to ${name(x.destinationId)}`,
+          ? `Brings the ${x.quantity} cartons back to ${name(x.destinationId)}, where they go back on the shelf`
+          : `Delivers ${load} to ${name(x.destinationId)}`,
   });
   steps.sort((a, b) => a.minute - b.minute);
   return {
@@ -524,13 +642,13 @@ export function tripNow(
       ...base,
       status: "held",
       label:
-        d?.kind === "breakdown"
-          ? `Broken down at ${name(hold.nodeId)}: ${d.cause ? BREAKDOWN_WORDS[d.cause] : "breakdown"}`
-          : !hold.disruptionId && x.collect
-            ? `Loading the cartons at ${name(hold.nodeId)}`
-            : !hold.disruptionId
-              ? `Waiting at ${name(hold.nodeId)}`
-              : `Stopped at ${name(hold.nodeId)}: road closed ahead`,
+        !hold.disruptionId && x.collect
+          ? `Loading the cartons at ${name(hold.nodeId)}`
+          : !hold.disruptionId
+            ? `Waiting at ${name(hold.nodeId)}`
+            : d?.kind === "breakdown"
+              ? `Stopped: ${causeWords(d)}`
+              : stopReason(s, hold.disruptionId, false),
       speedKmh: 0,
       kmDone: metres / 1000,
     };
@@ -560,10 +678,11 @@ export function tripNow(
     leg.edge.lengthMetres / 1000 / (leg.edge.travelMinutes / 60),
   );
   if (moved === 0) {
+    const closure = closedBy(s, leg.edge.id, minute);
     return {
       ...base,
       status: "stranded",
-      label: "Stopped on the road: closed by fog",
+      label: `Stopped on the road: closed by ${closure?.kind === "accident" ? "a pile-up" : "fog"}`,
       speedKmh: 0,
       kmDone: metres / 1000,
     };
@@ -573,7 +692,7 @@ export function tripNow(
     ...base,
     status: slowed ? "slowed" : "driving",
     label: slowed
-      ? `Driving at ${speedKmh} km/h in fog (normally ${freeKmh})`
+      ? `${slowedBy(slowingOn(s, leg.edge.id, minute))}: ${speedKmh} km/h (normally ${freeKmh})`
       : `Driving at ${speedKmh} km/h`,
     speedKmh,
     kmDone: metres / 1000,

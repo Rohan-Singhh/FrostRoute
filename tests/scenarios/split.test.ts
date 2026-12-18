@@ -50,7 +50,7 @@ describe("splitting an order across two warehouses", () => {
     const o = split(splitExample(60, 40));
     expect(o.feasible).toBe(true);
     expect(o.title).toBe(
-      "Split the order: Warehouse D 60 + Warehouse A 40 units; store the load at Warehouse B",
+      "Split the order: Warehouse D 60 + Warehouse A 40 cartons; store the load at Warehouse B",
     );
     expect(o.split!.storage).toMatchObject({
       warehouseId: "WH-B",
@@ -119,7 +119,7 @@ describe("splitting an order across two warehouses", () => {
       {
         code: "incomplete",
         message:
-          "The plan delivers 99 of the 100 units ordered; the order must arrive in full.",
+          "The plan delivers 99 of the 100 cartons ordered; the order must arrive in full.",
       },
     ]);
   });
@@ -224,7 +224,7 @@ describe("approving a split preserves every delivered quantity", () => {
     expect(rejectionsFor(s, short)).toContainEqual({
       code: "incomplete",
       message:
-        "The plan delivers 139 of the 140 units ordered; the order must arrive in full.",
+        "The plan delivers 139 of the 140 cartons ordered; the order must arrive in full.",
     });
   });
 });

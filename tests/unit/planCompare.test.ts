@@ -33,9 +33,9 @@ describe("plan text", () => {
   it("says what each stop change means, in plain words", () => {
     const sub = option("substitute");
     expect(stopsOf(sub.id).map((x) => stopText(s, x))).toEqual([
-      "Truck 1 unloads its 100 units at Warehouse B to be stored, instead of going on to Customer C.",
-      "Truck 2 loads 100 units at Warehouse D.",
-      "Truck 2 delivers 100 units to Customer C.",
+      "Truck 1 unloads its 100 cartons at Warehouse B to be stored, instead of going on to Customer C.",
+      "Truck 2 loads 100 cartons at Warehouse D.",
+      "Truck 2 delivers 100 cartons to Customer C.",
     ]);
     const detour = option("detour");
     expect(stopText(s, stopsOf(detour.id)[0]!)).toBe(

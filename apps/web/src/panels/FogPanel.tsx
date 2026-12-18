@@ -8,9 +8,9 @@ import {
   HORIZON_MINUTE,
   MAX_DISRUPTIONS,
 } from "../../../../packages/contracts/src/index";
-import { disruptionPhase } from "../../../../packages/engine/src/index";
 import { clockAt } from "../format";
 import { PRESET_FOG, describeFog } from "../fog";
+import { eventLabel, fogShort } from "../events";
 import { Pill } from "./NetworkPanel";
 
 /** A fog request without its version: the caller adds the run's current one. */
@@ -31,9 +31,10 @@ export const EFFECTS: Record<string, FogEffect> = {
   closure: { type: "closure" },
 };
 export const EFFECT_LABELS: Record<string, string> = {
-  "slow-40": "Dense: 40% speed",
-  "slow-60": "Moderate: 60% speed",
-  "slow-25": "Very dense: 25% speed",
+  // The same strength words as every other label (events.ts slowdownWords).
+  "slow-40": fogShort(40),
+  "slow-60": fogShort(60),
+  "slow-25": fogShort(25),
   closure: "Roads closed",
 };
 
@@ -188,21 +189,25 @@ export function FogPanel(props: {
       {disruptions.length > 0 && (
         <ul className="mt-4 space-y-1 text-sm" data-testid="disruptions">
           {disruptions.map((d) => {
-            const phase = disruptionPhase(d, minute);
+            // Worded for the current minute: expected, on now, or over.
+            const label = eventLabel(live, d, minute, (m) =>
+              at(m).replace(/ .*$/, ""),
+            );
             return (
               <li key={d.id} className="flex flex-wrap items-center gap-2">
                 <Pill
                   tone={
-                    phase === "active"
+                    label.phase === "active"
                       ? "amber"
-                      : phase === "upcoming"
+                      : label.phase === "expected"
                         ? "sky"
                         : "slate"
                   }
                 >
-                  {phase}
+                  {label.tag}
                 </Pill>
-                {describeFog(d, live, at)}
+                {/* A breakdown or a limit has no belt: say it for this minute. */}
+                {d.zoneId === undefined ? label.line : describeFog(d, live, at)}
               </li>
             );
           })}

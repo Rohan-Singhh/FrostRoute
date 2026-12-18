@@ -25,7 +25,7 @@ export function waitPlan(s: NetworkSnapshot, start: TripStart): RoutePlan {
               (id) => s.disruptions.find((d) => d.id === id)?.kind === "fog",
             )
             ? "Keep to the planned route and drive on through the fog"
-            : "Keep to the planned route and drive on at the lower speed"
+            : "Keep to the planned route and drive on at the speed limit"
           : "Keep to the planned route";
   const vehicle = s.vehicles.find((v) => v.id === x.vehicleId)?.name;
   return {

@@ -173,10 +173,10 @@ export function planStops(
   return stops;
 }
 
-/** "100 units for City hospital, Lucknow". */
+/** "100 cartons for City hospital, Lucknow". */
 function orderLabel(s: NetworkSnapshot, orderId: string): string {
   const o = s.orders.find((x) => x.id === orderId);
-  return o ? `${o.quantity} units for ${nodeName(s, o.customerId)}` : orderId;
+  return o ? `${o.quantity} cartons for ${nodeName(s, o.customerId)}` : orderId;
 }
 
 /** The plans for one order, bounded, with baseline, stops, previews and review. */

@@ -161,12 +161,12 @@ describe("ranking the worked example's plans", () => {
     expect(order.baselineId).toBeNull();
     expect(order.againstBaseline).toEqual([]);
     expect(order.review!.message).toMatch(
-      /^None of the \d+ plans? evaluated can deliver the order of 100 units for Customer C today\. A dispatcher should review it/,
+      /^None of the \d+ plans? evaluated can deliver the order of 100 cartons for Customer C today\. A dispatcher should review it/,
     );
     expect(order.review!.constraints).toEqual(
       expect.arrayContaining([
         "Would not arrive before the simulated day ends.",
-        "Warehouse D has 0 units available; the plan needs 100.",
+        "Warehouse D has 0 cartons available; the plan needs 100.",
       ]),
     );
     // Each reason once.

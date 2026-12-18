@@ -27,6 +27,7 @@ import { minuteNow, type Synced } from "../live";
 import { placeDetails, truckDetails } from "../places";
 import {
   ROAD_COLOURS,
+  eventMapLabels,
   fogKey,
   fogRoadFeatures,
   fogZoneFeatures,
@@ -49,6 +50,14 @@ const EMPTY: GeoJSON.FeatureCollection = {
 };
 
 const FOG = { slowdown: "#d97706", closure: "#dc2626", upcoming: "#64748b" };
+
+/** Event labels on the map, by tone: closed, slowed, expected, over. */
+const EVENT_STYLE = {
+  red: "border-red-200 bg-red-50 text-red-800",
+  amber: "border-amber-200 bg-amber-50 text-amber-900",
+  slate: "border-slate-200 bg-white text-slate-700",
+  green: "border-emerald-200 bg-emerald-50 text-emerald-800",
+} as const;
 
 type Status = "loading" | "ready" | "tiles-failed" | "unsupported";
 
@@ -94,6 +103,7 @@ export default function RunMap({
   latest.current = synced;
   const [status, setStatus] = useState<Status>("loading");
   const runId = synced.run.runId;
+  const eventMarkers = useRef<Marker[]>([]);
 
   useEffect(() => {
     let disposed = false;
@@ -446,6 +456,76 @@ export default function RunMap({
     void roads?.setData(fogRoadFeatures(live, minute));
     // fog stands in for `live` and `minute`: only fog state changes matter here.
   }, [fog, status]);
+
+  // Label each event where it happens, in words for its phase at this minute.
+  const hhmm = (m: number) => at(m).replace(/ .*$/, "");
+  const labels = eventMapLabels(live, minute, hhmm);
+  const labelKey = JSON.stringify(labels);
+  useEffect(() => {
+    const m = map.current;
+    for (const marker of eventMarkers.current) marker.remove();
+    eventMarkers.current = [];
+    if (!m || status === "loading" || status === "unsupported") return;
+    for (const l of labels) {
+      const el = document.createElement("div");
+      el.className = `pointer-events-none max-w-48 rounded-md border px-1.5 py-0.5 text-[11px] leading-tight font-semibold shadow-sm ${EVENT_STYLE[l.tone]}`;
+      el.textContent = l.text;
+      el.dataset.event = l.id;
+      el.dataset.phase = l.phase;
+      eventMarkers.current.push(
+        new Marker({ element: el, anchor: "top", offset: [0, 16] })
+          .setLngLat(l.lngLat)
+          .addTo(m),
+      );
+    }
+    // Keep event labels off place names and off each other: try below the
+    // point, then above it, and hide a label that still collides (the
+    // banner and the event list still say it).
+    const declutter = () => {
+      const box = (el: Element) => el.getBoundingClientRect();
+      const taken = [...m.getContainer().querySelectorAll("[data-place]")].map(
+        box,
+      );
+      const hits = (r: DOMRect) =>
+        taken.some(
+          (t) =>
+            r.left < t.right &&
+            t.left < r.right &&
+            r.top < t.bottom &&
+            t.top < r.bottom,
+        );
+      for (const marker of eventMarkers.current) {
+        const el = marker.getElement();
+        el.style.visibility = "visible";
+        // Clear of a truck standing on the point (28 px tall): below, lower,
+        // above, then to the right or the left of it.
+        const w = el.offsetWidth;
+        const h = el.offsetHeight;
+        const spots: [number, number][] = [
+          [0, 16],
+          [0, 40],
+          [0, -16 - h],
+          [w / 2 + 22, -h / 2],
+          [-w / 2 - 22, -h / 2],
+        ];
+        const fits = spots.some((offset) => {
+          marker.setOffset(offset);
+          const r = box(el);
+          return !hits(r) && (taken.push(r), true);
+        });
+        if (!fits) {
+          marker.setOffset([0, 16]);
+          el.style.visibility = "hidden";
+        }
+      }
+    };
+    declutter();
+    m.on("moveend", declutter);
+    return () => {
+      m.off("moveend", declutter);
+    };
+    // labelKey stands in for `labels`: only new words or places redraw them.
+  }, [labelKey, status]);
 
   // Draw the previewed plan, or clear it. Keyed by the plan, not the minute.
   const previewKey = preview ? preview.option.id : "";

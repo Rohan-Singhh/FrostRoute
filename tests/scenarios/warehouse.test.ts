@@ -173,7 +173,7 @@ describe("the worked example, end to end", () => {
     expect(c.options.find((o) => o.id === SUBSTITUTE)!.rejections).toEqual([
       {
         code: "stock-short",
-        message: "Warehouse D has 0 units available; the plan needs 100.",
+        message: "Warehouse D has 0 cartons available; the plan needs 100.",
       },
     ]);
   });
@@ -332,7 +332,7 @@ describe("approving a substitution (the pure apply that approval will commit)", 
         {
           code: "stock-short",
           message:
-            "Warehouse D has 40 units available (110 reserved for other orders); the plan needs 100.",
+            "Warehouse D has 40 cartons available (110 reserved for other orders); the plan needs 100.",
         },
       ],
     });
@@ -376,7 +376,7 @@ describe("what rules a substitution out", () => {
     expect(pair(s, "WH-B", "WH-D").rejections).toEqual([
       {
         code: "capacity",
-        message: "Warehouse B has room for 40 more units; the load is 100.",
+        message: "Warehouse B has room for 40 more cartons; the load is 100.",
       },
     ]);
     // The strategy then stores at the next warehouse that can take the load.
@@ -418,7 +418,7 @@ describe("what rules a substitution out", () => {
       {
         code: "stock-short",
         message:
-          "Warehouse D has 0 units available (150 reserved for other orders); the plan needs 100.",
+          "Warehouse D has 0 cartons available (150 reserved for other orders); the plan needs 100.",
       },
     ]);
     // Every substitution takes free (available) units only.
@@ -466,7 +466,7 @@ describe("what rules a substitution out", () => {
         s.skus[0]!.interchangeable = false;
       }),
     ).toEqual([
-      "The order needs the exact units it was sent; thermal blankets, carton of 10 cannot come from another warehouse.",
+      "The order needs the exact cartons it was sent; thermal blankets, carton of 10 cannot come from another warehouse.",
     ]);
     expect(
       codes((s) => {

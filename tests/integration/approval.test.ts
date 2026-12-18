@@ -420,7 +420,7 @@ describe("POST /runs/{id}/plans/{planId}/approve", () => {
     const refusal = refusalOf(res.json);
     expect(refusal.error.code).toBe("plan-rejected");
     expect(refusal.reasons.map((r) => r.message)).toEqual([
-      "Kanpur DC has 50 units available (100 reserved for other orders); the plan needs 100.",
+      "Kanpur DC has 50 cartons available (100 reserved for other orders); the plan needs 100.",
     ]);
     // Nothing was written.
     const saved = await t.view(path, token);

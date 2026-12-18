@@ -183,7 +183,7 @@ export function splitDraft(
   return {
     id: `split:${x.id}:${plan.storageId}:${plan.shares.map((p) => p.warehouseId).join(":")}`,
     strategy: "split",
-    title: `Split the order: ${names.join(" + ")} units; store the load at ${nodeName(s, plan.storageId)}`,
+    title: `Split the order: ${names.join(" + ")} cartons; store the load at ${nodeName(s, plan.storageId)}`,
     orderIds: [order.id],
     changes: {
       reroutes: [
@@ -292,7 +292,7 @@ export function splitPlans(
     return {
       drafts: [],
       reason:
-        "The order needs the exact units it was sent, so no other warehouse can supply part of it.",
+        "The order needs the exact cartons it was sent, so no other warehouse can supply part of it.",
     };
   }
   const need = x.quantity;

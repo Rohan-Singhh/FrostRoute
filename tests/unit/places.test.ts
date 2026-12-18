@@ -53,7 +53,7 @@ describe("place details", () => {
     const agra = details(s, "WH-B");
     expect(agra.kind).toBe("Warehouse");
     expect(agra.lines).toContain(
-      `${stock(s, "WH-B").available} units of thermal blankets on the shelf`,
+      `${stock(s, "WH-B").available} cartons of thermal blankets on the shelf`,
     );
     expect(agra.lines).toContain(
       `${stock(s, "WH-B").reserved} set aside for orders not yet picked up`,
@@ -73,7 +73,7 @@ describe("place details", () => {
     const s = corridor();
     const i = orderImpacts(s).find((x) => x.orderId === "ORD-1")!;
     expect(details(s, "CUST-C").lines).toEqual([
-      `Needs 100 units of thermal blankets by ${at(i.deadlineMinute)} (hard deadline)`,
+      `Needs 100 cartons of thermal blankets by ${at(i.deadlineMinute)} (hard deadline)`,
       `Expected ${at(i.revisedEta)}`,
     ]);
   });
@@ -81,7 +81,7 @@ describe("place details", () => {
   it("shows what was received once delivered", () => {
     const s = advanceTo(corridor(), 1440).snapshot;
     expect(details(s, "CUST-E").lines.join(" ")).toMatch(
-      /^Needs 60 .* Received 60 at/,
+      /^Needs 60 cartons .* Received 60 cartons at/,
     );
   });
 
@@ -92,10 +92,10 @@ describe("place details", () => {
       "parked at Kanpur DC with no job: a spare truck",
     );
     expect(truckRole(s, "TRK-1", at)).toBe(
-      "carrying 100 units for Lucknow city hospital",
+      "carrying 100 cartons for Lucknow city hospital",
     );
     expect(truckRole(s, "TRK-3", at)).toBe(
-      "waits at Agra warehouse to leave at 07:00 IST with 60 units for Jaipur store",
+      "waits at Agra warehouse to leave at 07:00 IST with 60 cartons for Jaipur store",
     );
   });
 
@@ -110,7 +110,7 @@ describe("truck details", () => {
     const t = truckDetails(s, orderImpacts(s), "TRK-1", 0, at)!;
     expect(t.state).toBe("on the road");
     expect(t.loads[0]).toMatch(
-      /^Carrying 100 thermal blankets to Lucknow city hospital, arriving /,
+      /^Carrying 100 cartons of thermal blankets to Lucknow city hospital, arriving /,
     );
     // 100 cartons at 12 kg and 60 L each.
     expect([t.grams, t.capacityGrams]).toEqual([1_200_000, 9_000_000]);
@@ -126,8 +126,10 @@ describe("truck details", () => {
     });
     const fogged = withFog(s, "FOG-AGE", 0, 360);
     const t = truckDetails(fogged, orderImpacts(fogged), "TRK-1", 300, at)!;
-    expect(t.state).toBe("stuck at Agra warehouse");
-    expect(t.note).toMatch(/^Waiting for the road to open at 11:00/);
+    expect(t.state).toBe("stopped by fog at Agra warehouse");
+    expect(t.note).toBe(
+      "The road ahead is closed. Waiting for it to reopen at 11:00 IST.",
+    );
   });
 });
 
@@ -142,7 +144,7 @@ describe("journey", () => {
     expect(j.delivers).toBe(true);
     expect(j.steps[0]!.text).toBe("Leaves Delhi DC");
     expect(j.steps.at(-1)!.text).toBe(
-      "Delivers 100 thermal blankets to Lucknow city hospital",
+      "Delivers 100 cartons of thermal blankets to Lucknow city hospital",
     );
     // The delivery step is the order's arrival as the engine reports it.
     const impact = orderImpacts(s).find((i) => i.orderId === j.orderId)!;
@@ -158,9 +160,9 @@ describe("journey", () => {
     expect(stop.text).toBe(
       "Stops at Agra warehouse: the road ahead is closed by fog",
     );
-    expect(j.steps.find((x) => x.text.startsWith("The road opens"))).toEqual({
+    expect(j.steps.find((x) => x.text.startsWith("The road reopens"))).toEqual({
       minute: 360,
-      text: "The road opens. Drives on from Agra warehouse",
+      text: "The road reopens. Drives on from Agra warehouse",
     });
     const impact = orderImpacts(s).find((i) => i.orderId === j.orderId)!;
     expect(j.arriveMinute).toBe(impact.revisedEta);
@@ -172,7 +174,7 @@ describe("journey", () => {
     const j = journey(s, delivery(s).id)!;
     expect(
       j.steps.some((x) =>
-        /^Slows down in thick fog after .+ \(40% speed\)$/.test(x.text),
+        /^Slowed by thick fog \(40%\) after .+$/.test(x.text),
       ),
     ).toBe(true);
   });
@@ -205,9 +207,9 @@ describe("trip now", () => {
     const thick = withFog(corridor(), "FOG-AGE", 0, 600);
     thick.disruptions[0]!.effect = { type: "slowdown", speedPercent: 40 };
     const j = journey(thick, delivery(thick).id)!;
-    const slow = j.steps.find((x) => x.text.startsWith("Slows down"))!;
+    const slow = j.steps.find((x) => x.text.startsWith("Slowed by"))!;
     const t = tripNow(thick, delivery(thick).id, slow.minute + 5)!;
     expect(t.status).toBe("slowed");
-    expect(t.label).toMatch(/^Driving at \d+ km\/h in fog \(normally \d+\)$/);
+    expect(t.label).toMatch(/^Slowed by fog: \d+ km\/h \(normally \d+\)$/);
   });
 });

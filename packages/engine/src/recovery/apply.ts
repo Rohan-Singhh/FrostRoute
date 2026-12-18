@@ -184,7 +184,7 @@ export function applyPlan(
       .map((i) => `${i.skuId}:${i.total}`)
       .join();
   if (total(s) !== total(input)) {
-    return invalid("The plan would create or lose units.");
+    return invalid("The plan would create or lose cartons.");
   }
   return { ok: true, snapshot: s, shipmentIds: changed };
 }

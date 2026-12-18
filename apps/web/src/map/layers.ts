@@ -1,4 +1,5 @@
 import type {
+  Disruption,
   NetworkSnapshot,
   PlanStop,
   RecoveryOption,
@@ -7,6 +8,7 @@ import {
   disruptionPhase,
   routeTimeline,
 } from "../../../../packages/engine/src/index";
+import { eventLabel, type EventPhase } from "../events";
 
 /**
  * GeoJSON for the map, built from FrostRoute's own data. The base map tiles
@@ -198,6 +200,63 @@ export function fogRoadFeatures(
 export function fogKey(s: NetworkSnapshot, minute: number): string {
   const { zones, roads } = fogStates(s, minute);
   return JSON.stringify([[...zones], [...roads]]);
+}
+
+/** One event's label on the map: what it is now, where, and its colour. */
+export interface EventMapLabel {
+  id: string;
+  lngLat: [number, number];
+  /** "Closed by fog until 11:00", "Breakdown expected at Jewar, 06:33" */
+  text: string;
+  phase: EventPhase;
+  /** red: closed or stopped; amber: slowed; slate: expected; green: over. */
+  tone: "red" | "amber" | "slate" | "green";
+}
+
+/** The point an event's label sits on: its place, or the middle of its roads. */
+function eventPoint(
+  s: NetworkSnapshot,
+  d: Disruption,
+): [number, number] | null {
+  if (d.kind === "breakdown") {
+    const p =
+      s.locations.find((l) => l.id === d.nodeId) ??
+      s.roads.junctions.find((j) => j.id === d.nodeId);
+    return p ? [p.lng, p.lat] : null;
+  }
+  const edges = d.edgeIds
+    .map((id) => s.roads.edges.find((e) => e.id === id))
+    .filter((e) => e !== undefined);
+  const mid = edges[Math.floor((edges.length - 1) / 2)];
+  if (!mid) return null;
+  const point = mid.coordinates[Math.floor(mid.coordinates.length / 2)]!;
+  return [point[0], point[1]];
+}
+
+/**
+ * A label for every event, worded by its kind, strength and phase at the
+ * minute: "Fog closes the road at 05:00" before, "Closed by fog until 11:00"
+ * during, "Reopened at 11:00" after.
+ */
+export function eventMapLabels(
+  s: NetworkSnapshot,
+  minute: number,
+  hhmm: (minute: number) => string,
+): EventMapLabel[] {
+  return s.disruptions.flatMap((d) => {
+    const lngLat = eventPoint(s, d);
+    if (!lngLat) return [];
+    const label = eventLabel(s, d, minute, hhmm);
+    const tone: EventMapLabel["tone"] =
+      label.phase === "expected"
+        ? "slate"
+        : label.phase === "over"
+          ? "green"
+          : d.effect.type === "closure"
+            ? "red"
+            : "amber";
+    return [{ id: d.id, lngLat, text: label.tag, phase: label.phase, tone }];
+  });
 }
 
 /** [[west, south], [east, north]] around every road. */

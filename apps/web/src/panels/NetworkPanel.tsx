@@ -113,7 +113,7 @@ export function NetworkPanel({
     <div className="grid gap-5">
       <Section
         title="Inventory ledger"
-        note="Every unit is in exactly one state. Total never changes within a run."
+        note="Every carton is in exactly one state. The total never changes within a run."
       >
         <Table
           testId="inventory"
@@ -141,7 +141,7 @@ export function NetworkPanel({
       <div className="grid gap-5">
         <Section
           title="Warehouses"
-          note="Units of all SKUs against site capacity"
+          note="Cartons of all SKUs against site capacity"
         >
           <Table
             testId="warehouses"
@@ -233,7 +233,7 @@ export function NetworkPanel({
           head={[
             "Order",
             "Customer",
-            "Units",
+            "Cartons",
             "Window",
             "Deadline",
             "Late penalty",

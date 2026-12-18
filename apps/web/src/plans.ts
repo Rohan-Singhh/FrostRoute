@@ -23,7 +23,7 @@ export const shortId = (uuid: string) => uuid.split("-")[0] ?? uuid;
 const truckName = (s: NetworkSnapshot, id: string) =>
   s.vehicles.find((v) => v.id === id)?.name ?? id;
 
-/** "Truck 1 unloads its 100 units at Agra warehouse to be stored, instead of going on to Lucknow city hospital." */
+/** "Truck 1 unloads its 100 cartons at Agra warehouse to be stored, instead of going on to Lucknow city hospital." */
 export function stopText(s: NetworkSnapshot, stop: PlanStop): string {
   const truck = truckName(s, stop.vehicleId);
   const place = nodeName(s, stop.nodeId);
@@ -36,22 +36,38 @@ export function stopText(s: NetworkSnapshot, stop: PlanStop): string {
       return `${truck} takes a new route from ${place}${via.length ? ` via ${via.join(", ")}` : ""}.`;
     }
     case "store":
-      return `${truck} unloads its ${stop.units} units at ${place} to be stored${instead}.`;
+      return `${truck} unloads its ${stop.units} cartons at ${place} to be stored${instead}.`;
     case "hand-over":
-      return `${truck} hands its ${stop.units} units over at ${place}${instead}.`;
+      return `${truck} hands its ${stop.units} cartons over at ${place}${instead}.`;
     case "collect":
-      return `${truck} stops at ${place} to collect ${stop.units} units.`;
+      return `${truck} stops at ${place} to collect ${stop.units} cartons.`;
     case "load":
-      return `${truck} loads ${stop.units} units at ${place}.`;
+      return `${truck} loads ${stop.units} cartons at ${place}.`;
     case "deliver":
-      return `${truck} delivers ${stop.units} units to ${place}.`;
+      return `${truck} delivers ${stop.units} cartons to ${place}.`;
     case "stranded":
-      return `${truck} stays at ${place} with its ${stop.units} units until they are moved across.`;
+      return `${truck} stays at ${place} with its ${stop.units} cartons until they are moved across.`;
     case "set-off":
       return `${truck} sets off empty from ${place}.`;
     case "return":
-      return `${truck} brings the ${stop.units} units back to ${place}, where they go back on the shelf.`;
+      return `${truck} brings the ${stop.units} cartons back to ${place}, where they go back on the shelf.`;
   }
+}
+
+/**
+ * The waiting plan in a few words, from what the engine found it would do
+ * from this minute: "Wait for the road to open" only while the truck would
+ * really stand at a closed road; "Wait for the repair" for a breakdown;
+ * otherwise it drives on ("Drive on through the fog") or nothing changes.
+ */
+export function waitWords(title: string): string {
+  if (/to be repaired/.test(title)) return "Wait for the repair";
+  if (/until the road reopens/.test(title)) return "Wait for the road to open";
+  if (/through the fog/.test(title)) return "Drive on through the fog";
+  if (/speed limit|lower speed/.test(title)) {
+    return "Drive on at the speed limit";
+  }
+  return "Keep to the planned route";
 }
 
 /** "Agra warehouse: on the shelf 300 → 300, stored 0 → 100" for every warehouse a plan changes. */
@@ -129,7 +145,7 @@ export function receiptStockText(
   return `${nodeName(s, row.warehouseId)}: ${parts.join(", ")}`;
 }
 
-/** "When Truck 1 reaches Agra warehouse, its 100 units are stored there." */
+/** "When Truck 1 reaches Agra warehouse, its 100 cartons are stored there." */
 export function onArrivalText(
   s: NetworkSnapshot,
   receipt: ApprovalReceipt,
@@ -142,7 +158,7 @@ export function onArrivalText(
   );
   const who = carrier ? truckName(s, carrier.vehicleId) : "the truck";
   const state = move.to === "stored" ? "stored" : "put on the shelf";
-  return `When ${who} reaches ${nodeName(s, move.warehouseId)}, its ${move.units} units are ${state} there.`;
+  return `When ${who} reaches ${nodeName(s, move.warehouseId)}, its ${move.units} cartons are ${state} there.`;
 }
 
 /**

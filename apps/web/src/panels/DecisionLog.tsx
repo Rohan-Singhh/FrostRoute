@@ -51,7 +51,7 @@ function Receipt(props: {
         ))}
         {r.stock.length > 0 && (
           <li>
-            Set aside now (units move only when a truck loads or arrives):{" "}
+            Set aside now (cartons move only when a truck loads or arrives):{" "}
             {r.stock.map((row) => receiptStockText(s, row)).join("; ")}.
           </li>
         )}
