@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
+  DEFAULT_FIXTURE,
+  HANDOVER_FIXTURE,
   dayPresets,
   defaultSetup,
+  fixtureSnapshot,
+  fogWindow,
+  handoverPreset,
   matchPreset,
   sameSetup,
   type DaySetup,
@@ -18,10 +23,16 @@ describe("the ready-made days", () => {
   const presets = dayPresets(s, 0, hhmm);
   const byId = (id: string) => presets.find((p) => p.id === id)!;
 
-  it("offers fog, a breakdown and a clear day, in that order", () => {
-    expect(presets.map((p) => p.id)).toEqual(["fog", "breakdown", "clear"]);
+  it("offers fog, fog ahead of the moving truck, a breakdown and a clear day, in that order", () => {
+    expect(presets.map((p) => p.id)).toEqual([
+      "fog",
+      "moving",
+      "breakdown",
+      "clear",
+    ]);
     expect(presets.map((p) => p.title)).toEqual([
       "Fog closes the expressway",
+      "Fog ahead of a moving truck",
       "A truck breaks down",
       "A clear day",
     ]);
@@ -43,6 +54,9 @@ describe("the ready-made days", () => {
       expect(p.text).toContain("16:30");
     }
     expect(byId("fog").text).toContain("from 05:00 to 11:00");
+    expect(byId("moving").text).toBe(
+      "Truck 1 is already on the road with 100 cartons of thermal blankets for Lucknow city hospital, due by 16:30, when fog closes the Agra–Lucknow Expressway between Etawah and Kannauj from 11:00 to 15:00.",
+    );
     expect(byId("breakdown").text).toMatch(
       /^Truck 1, .* bursts a tyre at Jewar at 06:33 and stands for about 2 h 30 min until a mechanic fixes it\.$/,
     );
@@ -58,6 +72,30 @@ describe("the ready-made days", () => {
       s.locations.find((l) => l.id === b.nodeId)?.name;
     expect(node).toMatch(/Jewar/);
     expect(byId("breakdown").setup.picked).toEqual({});
+  });
+
+  it("closes Etawah to Kannauj from 11:00 to 15:00, whenever the day is set", () => {
+    const pick = byId("moving").setup.picked["FOG-ELK"]!;
+    expect(pick).toEqual({ how: "closed", hours: 4, from: 360 });
+    expect(fogWindow(pick, 0)).toEqual({ startMinute: 360, endMinute: 600 });
+    expect(fogWindow(pick, 120)).toEqual({ startMinute: 360, endMinute: 600 });
+    // A pick without a start begins now.
+    expect(fogWindow({ how: "closed", hours: 6 }, 120)).toEqual({
+      startMinute: 120,
+      endMinute: 480,
+    });
+    // The same belt closed from now is another day.
+    expect(
+      sameSetup(byId("moving").setup, {
+        ...byId("moving").setup,
+        picked: { "FOG-ELK": { how: "closed", hours: 4 } },
+      }),
+    ).toBe(false);
+  });
+
+  it("drops the moving-truck day once 11:00 has passed or the truck is past the belt", () => {
+    expect(dayPresets(s, 300, hhmm).map((p) => p.id)).toContain("moving");
+    expect(dayPresets(s, 361, hhmm).map((p) => p.id)).not.toContain("moving");
   });
 
   it("calls any other choice a custom day", () => {
@@ -108,5 +146,53 @@ describe("the ready-made days", () => {
     expect(after.map((p) => p.id)).toEqual(["fog", "clear"]);
     expect(after[0]!.text).not.toContain("due by");
     expect(after[1]!.text).not.toContain("deadline");
+  });
+});
+
+describe("the handover day", () => {
+  const variant = loadFixture(HANDOVER_FIXTURE)!.snapshot;
+  const handover = handoverPreset(variant, hhmm)!;
+
+  it("comes before the clear day when the variant network is given", () => {
+    expect(dayPresets(s, 0, hhmm, variant).map((p) => p.id)).toEqual([
+      "fog",
+      "moving",
+      "breakdown",
+      "handover",
+      "clear",
+    ]);
+    expect(handover.title).toBe("A passing truck can help");
+  });
+
+  it("breaks Truck 1 down at the Etawah hub just before Truck 4 passes", () => {
+    expect(handover.text).toBe(
+      "On another plan for the day, Truck 1 takes 100 cartons of thermal blankets from Agra warehouse to Lucknow city hospital by 16:30, and Truck 4 leaves Agra warehouse at 05:30 for Kanpur DC. Truck 1 has an engine failure at Etawah transfer hub at 07:29 and stands for about 8 h; Truck 4 passes there at 07:59.",
+    );
+    expect(handover.setup).toEqual({
+      picked: {},
+      rule: false,
+      breakdown: { vehicleId: "TRK-1", cause: "engine", nodeId: "HUB-H" },
+      fixture: HANDOVER_FIXTURE,
+    });
+  });
+
+  it("is a different day from the same breakdown on the default network", () => {
+    const same: DaySetup = { ...handover.setup };
+    delete same.fixture;
+    expect(sameSetup(handover.setup, same)).toBe(false);
+    const presets = dayPresets(s, 0, hhmm, variant);
+    expect(matchPreset(presets, handover.setup)).toBe("handover");
+    expect(matchPreset(presets, same)).toBeNull();
+  });
+
+  it("is not offered on the default network, where no truck passes the hub", () => {
+    expect(handoverPreset(s, hhmm)).toBeNull();
+  });
+
+  it("shows the page each network exactly as a run starts from it", () => {
+    for (const id of [DEFAULT_FIXTURE, HANDOVER_FIXTURE]) {
+      expect(fixtureSnapshot(id)).toEqual(loadFixture(id)!.snapshot);
+    }
+    expect(fixtureSnapshot("constructor")).toBeNull();
   });
 });

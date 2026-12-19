@@ -10,30 +10,20 @@ import {
   validateNetwork,
   type RecoveryContext,
 } from "../../../packages/engine/src/index";
-import winterCorridor from "../../../data/network.json";
-import winterRoads from "../../../data/roads.json";
-import fogScenario from "../../../data/scenarios/fog.json";
 import corridorRates from "../../../data/rates.json";
 import corridorStretches from "../../../data/road-stretches.json";
 import warehouseOps from "../../../data/scenarios/warehouse.json";
 import breakdownOps from "../../../data/scenarios/breakdown.json";
+import { DEFAULT_FIXTURE, FIXTURE_DATA, HANDOVER_FIXTURE } from "./fixtureData";
+
+export { DEFAULT_FIXTURE, HANDOVER_FIXTURE };
 
 /**
  * Runs can only be created from these. Users never upload network data.
  * Road geometry and fog zones live in their own files so fixtures can share
  * them. Every run starts with no disruptions.
  */
-const FIXTURES: Record<string, unknown> = {
-  "winter-corridor": {
-    ...winterCorridor,
-    snapshot: {
-      ...winterCorridor.snapshot,
-      roads: winterRoads,
-      fogZones: fogScenario.zones,
-      disruptions: [],
-    },
-  },
-};
+const FIXTURES = FIXTURE_DATA;
 
 export const FIXTURE_IDS = Object.keys(FIXTURES);
 
@@ -64,13 +54,16 @@ export function loadFixture(id: string): Fixture | null {
  * priced with, per fixture: the same files the page uses. Null for a fixture
  * with none. Parsed on first use, so a broken file fails loudly.
  */
+const corridorContext = (): RecoveryContext => ({
+  rates: RateCardSchema.parse(corridorRates),
+  stretches: RoadStretchesSchema.parse(corridorStretches),
+  ops: WarehouseOpsSchema.parse(warehouseOps),
+  breakdowns: BreakdownOpsSchema.parse(breakdownOps),
+});
 const CONTEXTS: Record<string, () => RecoveryContext> = {
-  "winter-corridor": () => ({
-    rates: RateCardSchema.parse(corridorRates),
-    stretches: RoadStretchesSchema.parse(corridorStretches),
-    ops: WarehouseOpsSchema.parse(warehouseOps),
-    breakdowns: BreakdownOpsSchema.parse(breakdownOps),
-  }),
+  [DEFAULT_FIXTURE]: corridorContext,
+  // Same roads, warehouses and rates: only trucks and trips differ.
+  [HANDOVER_FIXTURE]: corridorContext,
 };
 const parsedContexts = new Map<string, RecoveryContext>();
 

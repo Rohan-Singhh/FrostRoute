@@ -27,7 +27,7 @@ import type {
   PenaltyOverride,
   PlanProposal,
 } from "../../../packages/contracts/src/index";
-import { clockMoving } from "../../../packages/engine/src/index";
+import { clockMoving, knownAt } from "../../../packages/engine/src/index";
 import {
   forgetRun,
   freshEvents,
@@ -153,7 +153,7 @@ function RunWorkspace(props: {
   notice?: string;
   busy: boolean;
   onCommand: (c: Command) => void;
-  onStartDay: (events: DayEvent[]) => Promise<boolean>;
+  onStartDay: (events: DayEvent[], fixture?: string) => Promise<boolean>;
   /** Stops the clock if it moves, and says whether it did. */
   onPause: () => Promise<boolean>;
   /** Moves the clock on: only ever called from a button. */
@@ -680,11 +680,23 @@ export default function App() {
   }, [open]);
 
   async function startRun() {
+    if (await replaceRun(FIXTURE)) go("scenario");
+  }
+
+  /** A new run of `fixture`, kept as this browser's run. True when created. */
+  async function replaceRun(fixture: string): Promise<boolean> {
     setBusy(true);
-    const result = await createRun(FIXTURE);
+    const result = await createRun(fixture);
     setBusy(false);
     if (result.kind === "error") {
-      return update({ kind: "error", detail: result.detail });
+      // Keep the run on screen if there is one: only the new one failed.
+      const now = latest.current;
+      update(
+        now.kind === "ready"
+          ? { ...now, notice: result.detail }
+          : { kind: "error", detail: result.detail },
+      );
+      return false;
     }
     const saved = {
       runId: result.created.run.runId,
@@ -692,7 +704,7 @@ export default function App() {
     };
     saveRun(saved);
     update({ kind: "ready", synced: sync(result.created.run), saved });
-    go("scenario");
+    return true;
   }
 
   /** Sends a change to the run at its latest version. True when it was applied. */
@@ -764,7 +776,13 @@ export default function App() {
       // Continuing without a fix: keep what the delay costs, so the day's
       // result can show it (the run is settled at this minute while held).
       const recovered = new Set(run.receipts.flatMap((r) => r.orderIds));
-      const fresh = delayCostsAt(run.snapshot, run.settledMinute, recovered);
+      // Only what the dispatcher knows now: a breakdown still ahead is not
+      // part of the cost of continuing.
+      const fresh = delayCostsAt(
+        knownAt(run.snapshot, run.settledMinute),
+        run.settledMinute,
+        recovered,
+      );
       if (fresh.length) {
         const kept = loadDelayCosts(run.runId).filter(
           (c) => !fresh.some((f) => f.orderId === c.orderId),
@@ -787,7 +805,20 @@ export default function App() {
    * The scenario screen's button: the events, then the clock to the first
    * decision (or the end of a clear day), then the live view.
    */
-  async function startDay(events: DayEvent[]): Promise<boolean> {
+  async function startDay(
+    events: DayEvent[],
+    fixture?: string,
+  ): Promise<boolean> {
+    // A day on another network (the handover day, or back from it) starts
+    // on a new run of that network.
+    const was = latest.current;
+    if (
+      fixture &&
+      was.kind === "ready" &&
+      was.synced.run.fixtureId !== fixture
+    ) {
+      if (!(await replaceRun(fixture))) return false;
+    }
     // One at a time: each change carries the version the one before produced.
     // A retry resends the same event IDs, which the API treats as done.
     const before = latest.current;

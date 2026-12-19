@@ -27,9 +27,14 @@ import {
   type Forecast,
 } from "../forecast";
 import {
+  DEFAULT_FIXTURE,
+  HANDOVER_FIXTURE,
   dayPresets,
   defaultSetup,
   eventStart,
+  fixtureSnapshot,
+  fogWindow,
+  handoverPreset,
   matchPreset,
   type DayHow,
   type DaySetup,
@@ -127,11 +132,23 @@ const PRESET_LOOK: Record<
     text: "text-rose-600",
     tick: "bg-rose-600",
   },
+  moving: {
+    icon: FOG,
+    on: "border-sky-700 bg-sky-50",
+    text: "text-sky-700",
+    tick: "bg-sky-700",
+  },
   breakdown: {
     icon: TRUCK,
     on: "border-amber-600 bg-amber-50",
     text: "text-amber-600",
     tick: "bg-amber-600",
+  },
+  handover: {
+    icon: TRUCK,
+    on: "border-violet-700 bg-violet-50",
+    text: "text-violet-700",
+    tick: "bg-violet-700",
   },
   clear: {
     icon: SUN,
@@ -263,36 +280,68 @@ export function Scenario(props: {
   live: NetworkSnapshot;
   minute: number;
   busy: boolean;
-  /** Adds the events (none for a clear day) and starts the clock. True when all were applied. */
-  onStart: (events: DayEvent[]) => Promise<boolean>;
+  /**
+   * Adds the events (none for a clear day) and starts the clock, on a new
+   * run of `fixture` when the day runs on another network than this run's.
+   * True when all were applied.
+   */
+  onStart: (events: DayEvent[], fixture: string) => Promise<boolean>;
   onBack: () => void;
 }) {
-  const { live, minute } = props;
   const at = (m: number) => clockAt(m, props.run.clockStartLabel);
   const hhmm = (m: number) => at(m).replace(/ .*$/, "");
+  const current = props.run.fixtureId;
+  // After an approval the day can only go on: it stays on this run. Before,
+  // the ready-made days start from 05:00 on the network each one names.
+  const locked = props.run.receipts.length > 0;
+  // Before an approval, Start the day restarts the day (App's startDay resets
+  // the run), so its events are built from 05:00, not from the clock now.
+  const fresh = (id: string) =>
+    locked && id === current
+      ? { snapshot: props.live, minute: props.minute }
+      : { snapshot: fixtureSnapshot(id) ?? props.live, minute: 0 };
+  const base = fresh(locked ? current : DEFAULT_FIXTURE);
+  const variant = locked ? null : fixtureSnapshot(HANDOVER_FIXTURE);
+  const presets = dayPresets(base.snapshot, base.minute, hhmm, variant);
+  // The day opens on the fog preset: one click on Start the day plays it.
+  // Back on a handover run, it opens on that day.
+  const [setup, setSetup] = useState<DaySetup>(() => {
+    const back =
+      !locked && current === HANDOVER_FIXTURE && variant
+        ? handoverPreset(variant, hhmm)
+        : null;
+    return back ? { ...back.setup } : defaultSetup(base.snapshot);
+  });
+  const { picked, rule, breakdown } = setup;
+  // The run the day goes on, and its network as the day would start.
+  const target = locked ? current : (setup.fixture ?? DEFAULT_FIXTURE);
+  const { snapshot: live, minute } = fresh(target);
   const zones = [...live.fogZones].sort(
     (a, b) =>
       ((ORDER.indexOf(a.id) + 99) % 99) - ((ORDER.indexOf(b.id) + 99) % 99),
   );
-  // The day opens on the fog preset: one click on Start the day plays it.
-  const [setup, setSetup] = useState<DaySetup>(() => defaultSetup(live));
-  const { picked, rule, breakdown } = setup;
+  // A day changed by hand is a custom day on the default network: only the
+  // handover card itself runs on the handover network.
+  const custom = (d: DaySetup): DaySetup => ({
+    picked: d.picked,
+    rule: d.rule,
+    breakdown: d.breakdown,
+  });
   const setPicked = (
     f: (p: Record<string, FogPick>) => Record<string, FogPick>,
-  ) => setSetup((d) => ({ ...d, picked: f(d.picked) }));
+  ) => setSetup((d) => ({ ...custom(d), picked: f(d.picked) }));
   const setRule = (f: (r: boolean) => boolean) =>
-    setSetup((d) => ({ ...d, rule: f(d.rule) }));
+    setSetup((d) => ({ ...custom(d), rule: f(d.rule) }));
   const setBreakdown = (
     f:
       | DaySetup["breakdown"]
       | ((b: DaySetup["breakdown"]) => DaySetup["breakdown"]),
   ) =>
     setSetup((d) => ({
-      ...d,
+      ...custom(d),
       breakdown: typeof f === "function" ? f(d.breakdown) : f,
     }));
   const trucks = trucksOnTrips(live, minute);
-  const presets = dayPresets(live, minute, hhmm);
   const preset: PresetId | null = matchPreset(presets, setup);
   const [forecast, setForecast] = useState<
     | { state: "idle" }
@@ -304,7 +353,7 @@ export function Scenario(props: {
   const [pending, setPending] = useState<DayEvent[] | null>(null);
   const ended = minute >= HORIZON_MINUTE;
   const start = eventStart(minute);
-  const endOf = (hours: number) => Math.min(HORIZON_MINUTE, start + hours * 60);
+  const windowOf = (id: string) => fogWindow(picked[id]!, minute);
   const chosen = zones.filter((z) => picked[z.id]);
   const clear = chosen.length === 0 && !rule && !breakdown;
   const name = (id: string) =>
@@ -376,6 +425,7 @@ export function Scenario(props: {
       picked: { ...p.setup.picked },
       rule: p.setup.rule,
       breakdown: p.setup.breakdown && { ...p.setup.breakdown },
+      ...(p.setup.fixture ? { fixture: p.setup.fixture } : {}),
     });
   }
 
@@ -385,8 +435,7 @@ export function Scenario(props: {
         eventId: crypto.randomUUID(),
         kind: HOW[picked[z.id]!.how].kind,
         zoneId: z.id,
-        startMinute: start,
-        endMinute: endOf(picked[z.id]!.hours),
+        ...windowOf(z.id),
         effect: HOW[picked[z.id]!.how].effect,
       })),
       ...(rule && RULE
@@ -409,14 +458,15 @@ export function Scenario(props: {
         : []),
     ];
     setPending(requests);
-    if (await props.onStart(requests)) setPending(null);
+    if (await props.onStart(requests, target)) setPending(null);
   }
 
   const summary: string[] = [
-    ...chosen.map(
-      (z) =>
-        `${name(z.id)} ${HOW[picked[z.id]!.how].words} until ${hhmm(endOf(picked[z.id]!.hours))}`,
-    ),
+    ...chosen.map((z) => {
+      const w = windowOf(z.id);
+      const from = w.startMinute > start ? ` from ${hhmm(w.startMinute)}` : "";
+      return `${name(z.id)} ${HOW[picked[z.id]!.how].words}${from} until ${hhmm(w.endMinute)}`;
+    }),
     ...(rule && RULE
       ? [
           `Trucks limited to ${RULE.limitKmh} km/h on the Agra–Lucknow Expressway`,

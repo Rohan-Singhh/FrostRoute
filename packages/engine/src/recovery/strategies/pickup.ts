@@ -310,7 +310,7 @@ export function pickupDraft(
   return {
     id: `pickup:${x.id}:${hub}:${c.id}`,
     strategy: "pickup",
-    title: `${passing} collects the load at ${hubName} and drops it at ${nodeName(s, customer)} on its way to ${destName}`,
+    title: `${passing} collects the load at ${hubName}, drops it at ${nodeName(s, customer)}${seg3.length ? `, then goes on to ${destName}` : ""}`,
     orderIds: [order.id],
     changes: {
       reroutes: [

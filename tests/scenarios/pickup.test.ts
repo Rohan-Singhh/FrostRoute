@@ -64,7 +64,7 @@ describe("a passing truck takes an extra stop", () => {
     const p = pickup({ slackMinutes: 30 });
     expect(p.feasible).toBe(true);
     expect(p.title).toBe(
-      "Truck 4 collects the load at Hub H and drops it at Customer C on its way to Customer F",
+      "Truck 4 collects the load at Hub H, drops it at Customer C, then goes on to Customer F",
     );
     // Truck 1 reaches H at 304; Truck 4 at 357, so it does not wait.
     expect(p.pickup).toMatchObject({

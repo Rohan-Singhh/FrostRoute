@@ -1,0 +1,62 @@
+{
+  "id": "winter-corridor-handover",
+  "title": "Winter fog corridor: a passing truck",
+  "provenance": "This variant of the corridor is used only by the \"A passing truck can help\" day. Invented for the demo, like every truck, trip and stock figure: Truck 1 loads the hospital's cartons at the Agra warehouse instead of Delhi DC, and Truck 4 sets off from Agra at 05:30 to restock Kanpur DC by way of the Etawah transfer hub.",
+  "note": "Changes to the winter-corridor fixture, applied by id: these vehicles, stock rows and shipments replace the ones with the same id, or are added. Everything else is the winter corridor as it is. The Agra warehouse sets aside Truck 4's 120 cartons out of its available stock, so its total stays 360.",
+  "changes": {
+    "vehicles": [
+      {
+        "id": "TRK-1",
+        "name": "Truck 1",
+        "capacityGrams": 9000000,
+        "capacityLitres": 30000,
+        "storageClasses": ["ambient"],
+        "locationId": "WH-B",
+        "status": "en-route"
+      },
+      {
+        "id": "TRK-4",
+        "name": "Truck 4",
+        "capacityGrams": 9000000,
+        "capacityLitres": 30000,
+        "storageClasses": ["ambient"],
+        "locationId": "WH-B",
+        "status": "idle"
+      }
+    ],
+    "stock": [
+      {
+        "warehouseId": "WH-B",
+        "skuId": "SKU-BLANKET",
+        "available": 180,
+        "reserved": 180,
+        "stored": 0
+      }
+    ],
+    "shipments": [
+      {
+        "id": "SHP-1",
+        "orderId": "ORD-1",
+        "skuId": "SKU-BLANKET",
+        "quantity": 100,
+        "originId": "WH-B",
+        "destinationId": "CUST-C",
+        "vehicleId": "TRK-1",
+        "status": "in-transit",
+        "route": ["E-B-H", "E-H-KNJ", "E-KNJ-LKO", "E-LKO-C"],
+        "departMinute": 0
+      },
+      {
+        "id": "SHP-3",
+        "skuId": "SKU-BLANKET",
+        "quantity": 120,
+        "originId": "WH-B",
+        "destinationId": "WH-D",
+        "vehicleId": "TRK-4",
+        "status": "planned",
+        "route": ["E-B-H", "E-H-D"],
+        "departMinute": 30
+      }
+    ]
+  }
+}

@@ -262,18 +262,15 @@ export function truckDetails(
   } else if (p?.shipmentId || aboard.some((x) => x.status === "in-transit")) {
     state = "on the road";
     tone = "info";
-    // Before, during or after: a breakdown ahead, fog or a limit slowing
-    // it now, or a repair just behind it.
+    // Fog or a limit slowing it now, or a repair just behind it. A
+    // breakdown ahead is not known (knownAt), so it is never mentioned.
     const slowing = p?.edgeId ? slowingOn(s, p.edgeId, minute) : [];
-    const ahead = breakdowns.find(({ w }) => w && minute < w.startMinute);
     const done = breakdowns.find(({ w }) => w && minute >= w.endMinute);
     const hhmm = (m: number) => at(m).replace(/ .*$/, "");
     if (slowing.length) {
       state = slowedBy(slowing).toLowerCase();
       tone = "warn";
       note = slowNote(slowing, hhmm);
-    } else if (ahead) {
-      note = `${eventLabel(s, ahead.d, minute, hhmm).tag}.`;
     } else if (done) {
       note = `${eventLabel(s, done.d, minute, hhmm).tag}.`;
     }
@@ -452,22 +449,72 @@ export function journey(
   const isPlace = (id: string) => s.locations.some((l) => l.id === id);
   const truck = s.vehicles.find((v) => v.id === x.vehicleId)?.name ?? "Truck";
   const origin = t.legs[0]?.fromNode ?? x.originId;
-  const steps: JourneyStep[] = [
-    {
-      minute: t.departMinute,
-      text: x.collect
-        ? `Leaves ${name(origin)} empty, to collect a load`
-        : `Leaves ${name(origin)}`,
-    },
-  ];
   const truckOf = (shipmentId: string) => {
     const y = s.shipments.find((sh) => sh.id === shipmentId);
     return s.vehicles.find((v) => v.id === y?.vehicleId)?.name ?? "the truck";
   };
+  /** What a trip does where it ends. */
+  const arrival = (y: (typeof s.shipments)[number]) => {
+    const sku = s.skus.find((k) => k.id === y.skuId)?.name ?? "";
+    const item = sku.split(/[,(]/)[0]!.trim().toLowerCase();
+    const load = `${y.quantity} cartons${item ? ` of ${item}` : ""}`;
+    const takenOn = s.shipments.find((z) => z.handoff?.fromShipmentId === y.id);
+    return takenOn
+      ? `Stops at ${name(y.destinationId)} with its ${y.quantity} cartons, for ${truckOf(takenOn.id)} to take on`
+      : !isPlace(y.destinationId)
+        ? `Stops at ${name(y.destinationId)} with its ${y.quantity} cartons, waiting for the relief truck`
+        : y.receiveAs === "stored"
+          ? `Drops its ${y.quantity} cartons at ${name(y.destinationId)}, where they are stored`
+          : y.collect && y.orderId === undefined
+            ? `Brings the ${y.quantity} cartons back to ${name(y.destinationId)}, where they go back on the shelf`
+            : `Delivers ${load} to ${name(y.destinationId)}`;
+  };
+  // A load handed over at a hub rides on its carrier's trip: the carrier and
+  // the handed-over load tell the handover, and the drop, in the same words,
+  // so a truck carrying both shows each step once (see oncePerTruck).
+  const carrierId = x.handoff?.carrierShipmentId ?? x.id;
+  const handovers = s.shipments.filter(
+    (y) => y.handoff?.carrierShipmentId === carrierId,
+  );
+  const handoverAt = (nodeId: string) =>
+    handovers.find((y) => y.originId === nodeId);
+  const dropAt = (nodeId: string) =>
+    handovers.find((y) => y.id !== x.id && y.destinationId === nodeId);
+  const steps: JourneyStep[] =
+    x.handoff && t.holds.some((h) => !h.disruptionId && handoverAt(h.nodeId))
+      ? []
+      : [
+          {
+            minute: t.departMinute,
+            text: x.collect
+              ? `Leaves ${name(origin)} empty, to collect a load`
+              : `Leaves ${name(origin)}`,
+          },
+        ];
   for (const h of t.holds) {
     const d = s.disruptions.find((r) => r.id === h.disruptionId);
     const why = holdWhy(s, h.disruptionId, x.collect);
-    if (d?.kind === "breakdown") {
+    const handover = h.disruptionId ? undefined : handoverAt(h.nodeId);
+    if (handover) {
+      const from = truckOf(handover.handoff!.fromShipmentId);
+      const across = s.shipments
+        .find((y) => y.id === carrierId)
+        ?.notBefore?.find(
+          (n) => n.handover?.shipmentId === handover.handoff!.fromShipmentId,
+        )?.handover?.minutes;
+      steps.push({
+        minute: h.startMinute,
+        text: `Reaches ${from} at ${name(h.nodeId)}`,
+      });
+      steps.push({
+        minute: Math.max(h.startMinute, h.endMinute - (across ?? 0)),
+        text: `${from}'s ${handover.quantity} cartons are moved across by hand, and the e-way bill is updated to this truck`,
+      });
+      steps.push({
+        minute: h.endMinute,
+        text: `Loaded. Drives on from ${name(h.nodeId)}`,
+      });
+    } else if (d?.kind === "breakdown") {
       steps.push({
         minute: h.startMinute,
         text: `Breaks down at ${name(h.nodeId)}: ${why}`,
@@ -497,7 +544,9 @@ export function journey(
       });
       steps.push({
         minute: h.endMinute,
-        text: `The road reopens. Drives on from ${name(h.nodeId)}`,
+        text: h.disruptionId
+          ? `The road reopens. Drives on from ${name(h.nodeId)}`
+          : `Drives on from ${name(h.nodeId)}`,
       });
     }
   }
@@ -526,24 +575,19 @@ export function journey(
   // Places and named towns on the way ("Moradabad, NH9" reads as Moradabad).
   for (const l of t.legs.slice(0, -1)) {
     if (t.holds.some((h) => h.nodeId === l.toNode)) continue;
+    // A carrier stops to drop a handed-over load: worded as that load's own
+    // delivery step, so it shows once.
+    const drop = dropAt(l.toNode);
+    if (drop) {
+      steps.push({ minute: l.endMinute, text: arrival(drop) });
+      continue;
+    }
     const town = isPlace(l.toNode)
       ? name(l.toNode)
       : s.roads.junctions.find((j) => j.id === l.toNode)?.name.split(",")[0];
     if (town) steps.push({ minute: l.endMinute, text: `Passes ${town}` });
   }
-  const sku = s.skus.find((k) => k.id === x.skuId)?.name ?? "";
-  const item = sku.split(/[,(]/)[0]!.trim().toLowerCase();
-  const load = `${x.quantity} cartons${item ? ` of ${item}` : ""}`;
-  steps.push({
-    minute: t.arriveMinute,
-    text: !isPlace(x.destinationId)
-      ? `Stops at ${name(x.destinationId)} with its ${x.quantity} cartons, waiting for the relief truck`
-      : x.receiveAs === "stored"
-        ? `Drops its ${x.quantity} cartons at ${name(x.destinationId)}, where they are stored`
-        : x.collect && x.orderId === undefined
-          ? `Brings the ${x.quantity} cartons back to ${name(x.destinationId)}, where they go back on the shelf`
-          : `Delivers ${load} to ${name(x.destinationId)}`,
-  });
+  steps.push({ minute: t.arriveMinute, text: arrival(x) });
   steps.sort((a, b) => a.minute - b.minute);
   return {
     shipmentId: x.id,
@@ -551,18 +595,48 @@ export function journey(
     truck,
     route: `${name(origin)} → ${name(x.destinationId)}`,
     delivers: Boolean(x.orderId) && x.receiveAs !== "stored",
-    role: !isPlace(x.destinationId)
-      ? "Waits at the breakdown with the load"
-      : x.orderId
-        ? "Delivers the order"
-        : x.collect
-          ? "Brings the stuck load back"
-          : "Takes the load to storage",
+    role: s.shipments.some((z) => z.handoff?.fromShipmentId === x.id)
+      ? "Hands its load over"
+      : !isPlace(x.destinationId)
+        ? "Waits at the breakdown with the load"
+        : x.orderId
+          ? "Delivers the order"
+          : x.collect
+            ? "Brings the stuck load back"
+            : "Takes the load to storage",
     orderId: x.orderId ?? null,
     departMinute: t.departMinute,
     arriveMinute: t.arriveMinute,
     steps,
   };
+}
+
+/**
+ * A truck carrying two trips at once (its own load and one handed over to
+ * it) passes the same places at the same minutes: each step once per truck,
+ * in order. A step kept once completes an order if either copy did.
+ */
+export function oncePerTruck<
+  T extends {
+    minute: number;
+    text: string;
+    truck: string | null;
+    final: boolean;
+  },
+>(rows: readonly T[]): T[] {
+  const out: T[] = [];
+  const seen = new Map<string, number>();
+  for (const r of rows) {
+    const key = r.truck === null ? null : `${r.truck}|${r.minute}|${r.text}`;
+    const at = key === null ? undefined : seen.get(key);
+    if (at === undefined) {
+      if (key !== null) seen.set(key, out.length);
+      out.push(r);
+    } else if (r.final && !out[at]!.final) {
+      out[at] = { ...out[at]!, final: true };
+    }
+  }
+  return out;
 }
 
 /** Where a trip stands at a minute, as a fleet tracker would show it. */
