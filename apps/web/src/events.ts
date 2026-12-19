@@ -132,7 +132,9 @@ export type EventPhase = "expected" | "active" | "over";
 
 /**
  * Before, during or after: a breakdown by when it really holds its truck
- * (it may get there late), everything else by its own window.
+ * (it may get there late), everything else by its own window. Fog, pile-ups
+ * and limits can be "expected"; a breakdown is never shown before it
+ * happens (see knownAt).
  */
 export function eventPhase(
   s: NetworkSnapshot,
@@ -201,7 +203,7 @@ export interface EventLabel {
   line: string;
   /**
    * A few words with the time, for map labels and lists:
-   * "Breakdown expected at Jewar, 06:33", "Closed by fog until 11:00",
+   * "Truck 1 stopped: tyre burst, until 08:33", "Closed by fog until 11:00",
    * "Reopened at 11:00".
    */
   tag: string;
@@ -233,12 +235,14 @@ export function eventLabel(
         startMinute: d.startMinute,
         endMinute: d.endMinute,
       };
+      // Nobody can see a breakdown coming: the page never holds one before
+      // it happens (knownAt). Asked anyway, it says nothing about it.
       return phase === "expected"
         ? {
             phase,
-            short: "Breakdown expected",
-            line: `${truck} is expected to break down at ${place} at ${at(w.startMinute)} (${cause})`,
-            tag: `Breakdown expected at ${place}, ${at(w.startMinute)}`,
+            short: "On the road",
+            line: `${truck} is on the road`,
+            tag: `${truck} on the road`,
           }
         : phase === "active"
           ? {

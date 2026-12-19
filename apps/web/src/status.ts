@@ -5,7 +5,7 @@ import {
   type RunView,
 } from "../../../packages/contracts/src/index";
 import {
-  breakdownWindow,
+  effectStart,
   type OrderImpact,
 } from "../../../packages/engine/src/index";
 import { approvedLate } from "./story";
@@ -13,11 +13,12 @@ import { approvedLate } from "./story";
 /**
  * One status per order, used everywhere the page says how a delivery is
  * doing: the banner, the delivery list, the figures and the final summary.
- * Built from the run's own state, never from what screen the visitor is on.
+ * Built from the run as the dispatcher knows it (knownAt: a breakdown does
+ * not exist before it happens), never from what screen the visitor is on.
  *
  * - on-time: will arrive by its deadline (maybe later than planned).
- * - trouble-expected: something scheduled (a breakdown ahead) will make it
- *   late, but it has not happened yet.
+ * - trouble-expected: something forecast (fog or a pile-up later in the
+ *   day) will make it late, but it has not started yet.
  * - decision-needed: it will miss its deadline, the cause has happened, and
  *   no approved plan covers it.
  * - recovery-underway: an approved plan is carrying it (on time or late, as
@@ -58,10 +59,7 @@ const customerOf = (s: NetworkSnapshot, orderId: string) => {
 
 /** When a disruption starts doing what it does: a breakdown when the truck stops. */
 export function causeStart(s: NetworkSnapshot, d: Disruption): number {
-  if (d.kind === "breakdown") {
-    return breakdownWindow(s, d)?.startMinute ?? d.startMinute;
-  }
-  return d.startMinute;
+  return effectStart(s, d);
 }
 
 /** The status of one order at a minute. */

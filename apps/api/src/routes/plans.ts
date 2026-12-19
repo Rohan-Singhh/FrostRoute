@@ -9,6 +9,7 @@ import {
 } from "../../../../packages/contracts/src/index";
 import {
   advanceTo,
+  knownAt,
   planSet,
   simMinuteAt,
 } from "../../../../packages/engine/src/index";
@@ -116,7 +117,7 @@ export async function createPlans(
 
 /**
  * Works every plan out from the run settled to the current minute on a copy
- * (never saved) and stores the proposal, conditioned on the run still being
+ * (never saved), with only what is known then (knownAt), and stores the proposal, conditioned on the run still being
  * at its version. Used by POST /plans and, after a refused approval, to give
  * the dispatcher fresh plans.
  */
@@ -140,8 +141,9 @@ export async function proposePlans(
     now.getTime(),
   );
   if (minute >= HORIZON_MINUTE) return { kind: "day-over" };
-  // One frozen copy: every strategy is evaluated against the same state.
-  const frozen = advanceTo(run.snapshot, minute).snapshot;
+  // One frozen copy: every strategy is evaluated against the same state, as
+  // the dispatcher knows it then (a breakdown still ahead is not in it).
+  const frozen = knownAt(advanceTo(run.snapshot, minute).snapshot, minute);
   const set = planSet(frozen, minute, ctx, penalties);
   const expiresMs = Math.min(
     now.getTime() + PLAN_TTL_SECONDS * 1000,

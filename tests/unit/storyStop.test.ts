@@ -7,7 +7,9 @@ import type {
 } from "../../packages/contracts/src/index";
 import {
   advanceTo,
+  applyPlan,
   edgesInZone,
+  knownAt,
   orderImpacts,
   orderRecovery,
   routeTimeline,
@@ -17,6 +19,7 @@ import {
   nextStop,
   statusText,
   stopFor,
+  stopShown,
   withoutRecovery,
 } from "../../apps/web/src/story";
 import { orderStatus, orderStatuses } from "../../apps/web/src/status";
@@ -97,6 +100,79 @@ describe("where the guided day stops", () => {
       kind: "decision",
       minute: d.startMinute,
     });
+  });
+
+  it("a pile-up at 05:00 and a tyre burst later: decides for the pile-up, then again when the tyre bursts", () => {
+    const s = corridor();
+    const pile: Disruption = {
+      ...fog(s, 0, 240),
+      id: "00000000-0000-4000-8000-0000000000a1",
+      kind: "accident",
+      zoneId: "FOG-YEW",
+      edgeIds: edgesInZone(
+        s,
+        s.fogZones.find((z) => z.id === "FOG-YEW")!,
+      ),
+    };
+    const d = breakdownAtJewar(s);
+    s.disruptions = [pile, d];
+    expect(stopFor(runWith(s), 0)).toEqual({ kind: "decision", minute: 0 });
+    // The 05:00 decision knows only the pile-up.
+    const known = knownAt(s, 0);
+    const c = orderRecovery(known, "ORD-1", 0, ctx)!;
+    expect(c.options.map((o) => o.strategy)).not.toContain("rescue");
+    // Wait for the road, approved as late as that: the tyre burst then makes
+    // it later still, so the clock stops again when it happens.
+    const wait = c.options.find((o) => o.strategy === "wait")!;
+    const applied = applyPlan(known, wait, ctx.ops);
+    if (!applied.ok) throw new Error("wait did not apply");
+    const after = { ...applied.snapshot, disruptions: s.disruptions };
+    const receipt = {
+      orderIds: ["ORD-1"],
+      arrivals: wait.arrivals.map((a) => ({ orderId: a.orderId, eta: a.eta })),
+      totalPaise: wait.totalPaise,
+    } as unknown as ApprovalReceipt;
+    const approved = { ...runWith(after), receipts: [receipt] };
+    expect(stopFor(approved, 0)).toEqual({
+      kind: "decision",
+      minute: d.startMinute,
+    });
+    // Continuing without a fix: the order was left late, and the tyre burst
+    // makes it later than that, so it stops there too.
+    expect(stopFor(runWith(s), 0, true)).toEqual({
+      kind: "decision",
+      minute: d.startMinute,
+    });
+  });
+
+  it("does not stop for a breakdown that changes nothing for an order left late", () => {
+    const s = corridor();
+    const pile: Disruption = {
+      ...fog(s, 0, 360),
+      id: "00000000-0000-4000-8000-0000000000a1",
+      kind: "accident",
+      zoneId: "FOG-YEW",
+      edgeIds: edgesInZone(
+        s,
+        s.fogZones.find((z) => z.id === "FOG-YEW")!,
+      ),
+    };
+    s.disruptions = [pile, breakdownAtJewar(s)];
+    // Repaired at 09:03, before the road reopens at 11:00: no later.
+    const stop = stopFor(runWith(s), 0, true);
+    expect(stop?.kind).toBe("end");
+  });
+
+  it("never explains a stop the page cannot know about", () => {
+    const s = corridor();
+    const d = breakdownAtJewar(s);
+    s.disruptions = [d];
+    const known = knownAt(s, 0);
+    const impacts = orderImpacts(known);
+    const statuses = orderStatuses(noReceipts, known, impacts, 0);
+    expect(stopShown(statuses, impacts, d.startMinute)).toBe(false);
+    const last = Math.ceil(Math.max(...impacts.map((i) => i.revisedEta)));
+    expect(stopShown(statuses, impacts, last)).toBe(true);
   });
 
   it("plays a clear day to the last delivery, then has nothing left", () => {

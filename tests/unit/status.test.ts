@@ -7,6 +7,7 @@ import type {
 import {
   advanceTo,
   edgesInZone,
+  knownAt,
   orderImpacts,
   orderRecovery,
   routeTimeline,
@@ -116,18 +117,30 @@ describe("order status", () => {
     );
   });
 
-  it("expects trouble before a breakdown happens, and needs a decision when it does", () => {
+  it("knows nothing of a breakdown before it happens, and needs a decision when it does", () => {
     const s = corridor();
     const d = breakdownAtJewar(s);
     s.disruptions = [d];
-    const before = hospital(s, 0);
-    expect(before.state).toBe("trouble-expected");
-    expect(before.causeMinute).toBe(d.startMinute);
-    expect(decisionMinute(noReceipts, s, orderImpacts(s), 0)).toBe(
-      d.startMinute,
+    // As the page sees it: the run without the breakdown still ahead.
+    const known = knownAt(s, d.startMinute - 1);
+    expect(known.disruptions).toEqual([]);
+    expect(hospital(known, 0).state).toBe("on-time");
+    expect(decisionMinute(noReceipts, known, orderImpacts(known), 0)).toBe(
+      null,
     );
-    const at = advanceTo(s, d.startMinute).snapshot;
+    const at = knownAt(advanceTo(s, d.startMinute).snapshot, d.startMinute);
+    expect(at.disruptions.map((x) => x.id)).toEqual([d.id]);
     expect(hospital(at, d.startMinute).state).toBe("decision-needed");
+  });
+
+  it("expects trouble before forecast fog starts", () => {
+    const s = corridor();
+    // Fog ahead of Truck 1 on the Yamuna Expressway, an hour after 05:00.
+    const f = fog(s, "FOG-YEW", 60, 600);
+    s.disruptions = [f];
+    const before = hospital(knownAt(s, 0), 0);
+    expect(before.state).toBe("trouble-expected");
+    expect(before.causeMinute).toBe(60);
   });
 
   it("is recovery underway once an approved plan covers it", () => {
@@ -199,14 +212,14 @@ describe("delivery policy", () => {
 });
 
 describe("event labels", () => {
-  it("says a breakdown is expected, then stopped, then repaired", () => {
+  it("never says a breakdown is coming; stopped, then repaired", () => {
     const s = corridor();
     const d = breakdownAtJewar(s);
     s.disruptions = [d];
     expect(eventPhase(s, d, 0)).toBe("expected");
-    expect(eventLabel(s, d, 0, hhmm).line).toMatch(
-      /^Truck 1 is expected to break down at Jewar at \d\d:\d\d \(tyre burst\)$/,
-    );
+    expect(eventLabel(s, d, 0, hhmm).line).toBe("Truck 1 is on the road");
+    const { short, line, tag } = eventLabel(s, d, 0, hhmm);
+    expect([short, line, tag].join(" ")).not.toMatch(/break|expected|Jewar/i);
     expect(eventLabel(s, d, d.startMinute + 10, hhmm).short).toBe(
       "Stopped: tyre burst",
     );
@@ -253,9 +266,9 @@ describe("what a delay costs when nothing is done", () => {
     expect(dayCostWords(0, 68_314)).toBe(
       "No recovery plan approved. The delay cost ₹683.",
     );
-    expect(dayCostWords(2_253_970, 0)).toBe("Recovery spending: ₹22,540.");
+    expect(dayCostWords(2_253_970, 0)).toBe("Approved plans: ₹22,540 extra.");
     expect(dayCostWords(2_253_970, 52_500)).toBe(
-      "Recovery spending: ₹22,540. Delays without a plan: ₹525.",
+      "Approved plans: ₹22,540 extra. Delays without a plan: ₹525.",
     );
     expect(dayCostWords(0, 0)).toBe("No extra cost.");
   });

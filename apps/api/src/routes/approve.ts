@@ -11,6 +11,7 @@ import {
 } from "../../../../packages/contracts/src/index";
 import {
   applyPlan,
+  knownAt,
   recheckPlan,
   stockDiff,
 } from "../../../../packages/engine/src/index";
@@ -235,7 +236,10 @@ export async function approvePlan(
   let seq = run.meta.eventSeq;
   const record: Recorder = (e) => ({ seq: ++seq, at, ...e });
   const settled = settle(run, minute, record);
-  const checked = recheckPlan(settled.snapshot, minute, ctx, option);
+  // Checked and applied with what is known now, as the plans were worked
+  // out: a breakdown still ahead stays in the run, unseen until it happens.
+  const known = knownAt(settled.snapshot, minute);
+  const checked = recheckPlan(known, minute, ctx, option);
   if (!checked.ok) {
     return refuse(
       409,
@@ -259,7 +263,10 @@ export async function approvePlan(
       false,
     );
   }
-  const applied = applyPlan(settled.snapshot, checked.option, ctx.ops);
+  const applied = withAllDisruptions(
+    applyPlan(known, checked.option, ctx.ops),
+    settled.snapshot,
+  );
   if (!applied.ok) {
     return refuse(
       409,
@@ -382,8 +389,25 @@ function reasonsNow(
     at: now.toISOString(),
     ...e,
   }));
-  const checked = recheckPlan(snapshot, minute, ctx, option);
+  const checked = recheckPlan(knownAt(snapshot, minute), minute, ctx, option);
   return checked.ok ? [] : checked.rejections;
+}
+
+/**
+ * A plan applied to the known run, with the run's every disruption put
+ * back: a plan never changes disruptions, and the ones not yet known must
+ * still happen.
+ */
+function withAllDisruptions(
+  applied: ReturnType<typeof applyPlan>,
+  run: StoredRun["snapshot"],
+): ReturnType<typeof applyPlan> {
+  return applied.ok
+    ? {
+        ...applied,
+        snapshot: { ...applied.snapshot, disruptions: run.disruptions },
+      }
+    : applied;
 }
 
 /** The receipt: what was approved, when, by which request, and every stock row it changed. */

@@ -7,6 +7,7 @@ import type {
 import {
   advanceTo,
   edgesInZone,
+  knownAt,
   orderImpacts,
 } from "../../packages/engine/src/index";
 import { loadFixture } from "../../apps/api/src/fixtures";
@@ -80,15 +81,14 @@ const speedLimit = (s: NetworkSnapshot, start = 0, end = 1440) =>
   });
 
 describe("event labels by phase", () => {
-  it("a breakdown: expected, stopped by its cause, repaired", () => {
+  it("a breakdown: unknown before, stopped by its cause, repaired", () => {
     const s = corridor();
     const d = tyreBurst(s);
     const label = (m: number) => eventLabel(s, d, m, hhmm);
-    expect(label(30)).toMatchObject({
-      phase: "expected",
-      short: "Breakdown expected",
-      tag: "Breakdown expected at Jewar, 06:33",
-    });
+    // Before it happens the page does not hold it at all.
+    expect(knownAt(s, 30).disruptions).toEqual([]);
+    expect(knownAt(s, 93).disruptions).toEqual([d]);
+    expect(label(30).tag).not.toMatch(/break|expected/i);
     expect(label(120)).toMatchObject({
       phase: "active",
       short: "Stopped: tyre burst",
@@ -164,12 +164,10 @@ describe("map labels", () => {
     const s = corridor();
     event(s, { kind: "fog", startMinute: 60, endMinute: 360 });
     tyreBurst(s);
+    // As the page draws them: from the run as known at the minute.
     const labels = (m: number) =>
-      eventMapLabels(s, m, hhmm).map((l) => [l.text, l.tone]);
-    expect(labels(30)).toEqual([
-      ["Fog closes the road at 06:00", "slate"],
-      ["Breakdown expected at Jewar, 06:33", "slate"],
-    ]);
+      eventMapLabels(knownAt(s, m), m, hhmm).map((l) => [l.text, l.tone]);
+    expect(labels(30)).toEqual([["Fog closes the road at 06:00", "slate"]]);
     expect(labels(120)).toEqual([
       ["Closed by fog until 11:00", "red"],
       ["Truck 1 stopped: tyre burst, until 09:03", "red"],
@@ -188,15 +186,14 @@ describe("map labels", () => {
 });
 
 describe("truck labels by phase", () => {
-  it("a breakdown ahead, a truck stopped by it, then repaired", () => {
+  it("no word of a breakdown ahead, a truck stopped by it, then repaired", () => {
     const s = corridor();
     tyreBurst(s);
-    const card = (m: number) =>
-      truckDetails(s, orderImpacts(s), "TRK-1", m, at)!;
-    expect(card(30)).toMatchObject({
-      state: "on the road",
-      note: "Breakdown expected at Jewar, 06:33.",
-    });
+    const card = (m: number) => {
+      const k = knownAt(s, m);
+      return truckDetails(k, orderImpacts(k), "TRK-1", m, at)!;
+    };
+    expect(card(30)).toMatchObject({ state: "on the road", note: null });
     expect(card(120)).toMatchObject({
       state: "broken down at Jewar",
       note: "Tyre burst. Expected to be repaired by 09:03 IST.",

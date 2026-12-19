@@ -6,6 +6,9 @@ import {
 } from "../../../packages/contracts/src/index";
 import {
   advanceTo,
+  breakdownsAhead,
+  effectStart,
+  knownAt,
   orderImpacts,
   type OrderImpact,
 } from "../../../packages/engine/src/index";
@@ -173,6 +176,14 @@ export function nextStop(
   if (decide !== null) {
     return { kind: "decision", minute: Math.max(minute, decide) };
   }
+  return endStop(impacts, minute);
+}
+
+/** The story's end: when the last delivery still open arrives. */
+function endStop(
+  impacts: readonly OrderImpact[],
+  minute: number,
+): StoryStop | null {
   const open = impacts.filter((i) => !i.delivered);
   if (!open.length) return null;
   const last = Math.ceil(Math.max(...open.map((i) => i.revisedEta)) - 1e-6);
@@ -186,6 +197,12 @@ export function nextStop(
  * The next stop for a run as stored, at a (possibly fractional) minute.
  * With `pastDecisions`, orders that need a decision right now are left as
  * they are: the clock goes on until they arrive.
+ *
+ * Decisions come from the run as the dispatcher knows it (knownAt). A
+ * breakdown nobody knows of yet still stops the clock the minute it
+ * happens, if an order then needs a decision: the story knows what is
+ * coming, the page does not show it before then. The end is when the last
+ * delivery really arrives.
  */
 export function stopFor(
   run: Pick<RunView, "receipts" | "snapshot" | "settledMinute">,
@@ -193,14 +210,79 @@ export function stopFor(
   pastDecisions = false,
 ): StoryStop | null {
   const at = Math.floor(Math.max(minute, run.settledMinute));
-  const s = advanceTo(run.snapshot, at).snapshot;
+  const truth = advanceTo(run.snapshot, at).snapshot;
+  const s = knownAt(truth, at);
   const impacts = orderImpacts(s);
   const leaveLate = pastDecisions
     ? orderStatuses(run, s, impacts, at)
         .filter((o) => o.state === "decision-needed")
         .map((o) => o.orderId)
     : [];
-  return nextStop(run, s, impacts, at, leaveLate);
+  const watched = impacts.filter((i) => !leaveLate.includes(i.orderId));
+  const decide = decisionMinute(run, s, watched, at);
+  const known: StoryStop | null =
+    decide === null ? null : { kind: "decision", minute: Math.max(at, decide) };
+  // An order left late stops the clock again only if a breakdown makes it
+  // later than it was when it was left.
+  const left = new Map(
+    impacts
+      .filter((i) => leaveLate.includes(i.orderId))
+      .map((i) => [i.orderId, i.revisedEta]),
+  );
+  const surprise = surpriseStop(run, truth, at, left, known?.minute);
+  return surprise ?? known ?? endStop(orderImpacts(truth), at);
+}
+
+/**
+ * The first breakdown still ahead after which an order needs a decision,
+ * before `before`: the clock stops at the minute it happens.
+ */
+function surpriseStop(
+  run: Pick<RunView, "receipts">,
+  truth: NetworkSnapshot,
+  minute: number,
+  left: ReadonlyMap<string, number>,
+  before = Infinity,
+): StoryStop | null {
+  const starts = [
+    ...new Set(
+      breakdownsAhead(truth, minute).map((d) =>
+        Math.ceil(effectStart(truth, d) - 1e-6),
+      ),
+    ),
+  ]
+    .filter((m) => m < before && m < HORIZON_MINUTE)
+    .sort((a, b) => a - b);
+  for (const m of starts) {
+    const s = knownAt(advanceTo(truth, m).snapshot, m);
+    const needed = orderStatuses(run, s, orderImpacts(s), m).some(
+      (o) =>
+        o.state === "decision-needed" &&
+        o.eta > (left.get(o.orderId) ?? -Infinity) + 1e-6,
+    );
+    if (needed) return { kind: "decision", minute: m };
+  }
+  return null;
+}
+
+/**
+ * Can the page say why the clock stops at `until`? Yes for trouble it can
+ * see coming, or for the last delivery it expects. No when the stop is for
+ * something nobody knows of yet (a breakdown ahead): the page then just
+ * says the day is running.
+ */
+export function stopShown(
+  statuses: readonly OrderStatus[],
+  impacts: readonly OrderImpact[],
+  until: number,
+): boolean {
+  const expected = statuses.some(
+    (o) =>
+      o.state === "trouble-expected" &&
+      o.causeMinute !== null &&
+      Math.ceil(o.causeMinute) === until,
+  );
+  return expected || endStop(impacts, 0)?.minute === until;
 }
 
 /** One order's arrival had nobody stepped in. */

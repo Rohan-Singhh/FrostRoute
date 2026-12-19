@@ -206,7 +206,7 @@ export function fogKey(s: NetworkSnapshot, minute: number): string {
 export interface EventMapLabel {
   id: string;
   lngLat: [number, number];
-  /** "Closed by fog until 11:00", "Breakdown expected at Jewar, 06:33" */
+  /** "Closed by fog until 11:00", "Truck 1 stopped: tyre burst, until 08:33" */
   text: string;
   phase: EventPhase;
   /** red: closed or stopped; amber: slowed; slate: expected; green: over. */

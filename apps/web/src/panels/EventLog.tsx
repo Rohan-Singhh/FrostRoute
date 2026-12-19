@@ -2,7 +2,10 @@ import type {
   NetworkSnapshot,
   RunView,
 } from "../../../../packages/contracts/src/index";
-import type { MovementEvent } from "../../../../packages/engine/src/index";
+import {
+  effectStart,
+  type MovementEvent,
+} from "../../../../packages/engine/src/index";
 import { clockAt } from "../format";
 import { eventLabel } from "../events";
 
@@ -51,8 +54,8 @@ export function EventLog({
     "speed-limit": "Speed limit in force",
     breakdown: "Breakdown reported",
   };
-  // Worded as it stood when it was reported: a breakdown still ahead is
-  // "expected", fog already on is "closed until".
+  // Worded as it stood when it was reported: fog still ahead "closes the
+  // road at", fog already on is "closed until".
   const hhmm = (m: number) => at(m).replace(/ .*$/, "");
   const fog = (kind: string, minute: number, id?: string) => {
     const d = live.disruptions.find((x) => x.id === id);
@@ -68,9 +71,20 @@ export function EventLog({
   const competing = (e: { units?: number; locationId?: string }) =>
     `Another customer's order (outside this network) set aside ${e.units ?? "some"} cartons at ${name.get(e.locationId ?? "") ?? e.locationId}`;
 
+  // A breakdown is reported when it happens, not when the demo set it up:
+  // left out until then (`live` holds only what is known), and also once a
+  // reset has cleared it.
+  const breakdownAt = (id?: string) => {
+    const d = live.disruptions.find((x) => x.id === id);
+    return d ? effectStart(live, d) : null;
+  };
+  const shown = run.events.filter(
+    (e) => e.kind !== "breakdown" || breakdownAt(e.disruptionId) !== null,
+  );
+
   const lines: Line[] = [
-    ...run.events.map((e) => ({
-      key: `s${e.seq}`,
+    ...shown.map((e) => ({
+      key: `${e.kind === "reset" ? "r" : "s"}${e.seq}`,
       minute: e.minute,
       simulated:
         e.kind === "fog" ||
@@ -103,7 +117,29 @@ export function EventLog({
       minute: e.minute,
       text: movement(e),
     })),
-  ].reverse();
+  ];
+  // Each breakdown moves to the minute it happened, after what came before
+  // it (and never back past a reset).
+  for (const e of shown) {
+    if (e.kind !== "breakdown") continue;
+    const from = lines.findIndex((l) => l.key === `s${e.seq}`);
+    const [line] = lines.splice(from, 1);
+    const when = Math.max(line!.minute, breakdownAt(e.disruptionId)!);
+    let to = from;
+    while (
+      to < lines.length &&
+      lines[to]!.minute <= when &&
+      !lines[to]!.key.startsWith("r")
+    ) {
+      to++;
+    }
+    lines.splice(to, 0, {
+      ...line!,
+      minute: when,
+      text: fog(e.kind, when, e.disruptionId),
+    });
+  }
+  lines.reverse();
 
   return (
     <section className="rounded-2xl bg-white p-5 shadow-sm">

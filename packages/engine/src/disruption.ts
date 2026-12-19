@@ -5,7 +5,13 @@ import type {
   Order,
   RoadEdge,
 } from "../../contracts/src/index";
-import { pointAlong, routeTimeline, type Hold, type LngLat } from "./movement";
+import {
+  breakdownWindow,
+  pointAlong,
+  routeTimeline,
+  type Hold,
+  type LngLat,
+} from "./movement";
 
 /**
  * Fog zones and what disruptions do to orders. Pure: no I/O, no clock.
@@ -57,6 +63,76 @@ export function disruptionPhase(
 ): DisruptionPhase {
   if (minute < d.startMinute) return "upcoming";
   return minute < d.endMinute ? "active" : "ended";
+}
+
+/**
+ * When a disruption starts doing what it does: a breakdown when it really
+ * holds its truck (later than planned if the truck got there late), anything
+ * else at its own start.
+ */
+export function effectStart(s: NetworkSnapshot, d: Disruption): number {
+  if (d.kind === "breakdown") {
+    return breakdownWindow(s, d)?.startMinute ?? d.startMinute;
+  }
+  return d.startMinute;
+}
+
+/**
+ * Has a breakdown happened by a minute? Yes from the minute it holds its
+ * truck. A truck whose trip no longer stands at the place (it went another
+ * way, or passed first) never breaks down there, so it never happens; the
+ * one exception is a truck whose trip now ends there, because it broke down
+ * there and its load went on without it.
+ */
+function happened(s: NetworkSnapshot, d: Disruption, minute: number): boolean {
+  const w = breakdownWindow(s, d);
+  if (w) return w.startMinute - 1e-6 <= minute;
+  return (
+    minute >= d.startMinute &&
+    s.shipments.some(
+      (y) =>
+        y.vehicleId === d.vehicleId &&
+        !y.handoff &&
+        y.destinationId === d.nodeId,
+    )
+  );
+}
+
+/**
+ * The run as a dispatcher knows it at a minute. Fog, pile-ups and speed
+ * limits are forecast or announced, so they are known ahead. A breakdown is
+ * not: it exists only from the minute it holds its truck, and never if the
+ * truck no longer gets there. Everything shown or planned with uses this;
+ * the run's own state, movement and settling keep every disruption, so the
+ * truck still breaks down if it gets there. Returns the same snapshot when
+ * nothing is hidden.
+ */
+export function knownAt(s: NetworkSnapshot, minute: number): NetworkSnapshot {
+  const hidden = new Set(
+    s.disruptions
+      .filter((d) => d.kind === "breakdown" && !happened(s, d, minute))
+      .map((d) => d.id),
+  );
+  if (!hidden.size) return s;
+  return { ...s, disruptions: s.disruptions.filter((d) => !hidden.has(d.id)) };
+}
+
+/**
+ * Breakdowns still to happen after a minute: in the run, not yet known, and
+ * due later (one the truck no longer reaches may still be listed until its
+ * planned minute; it never holds anything).
+ */
+export function breakdownsAhead(
+  s: NetworkSnapshot,
+  minute: number,
+): Disruption[] {
+  const known = knownAt(s, minute);
+  return known === s
+    ? []
+    : s.disruptions.filter(
+        (d) =>
+          !known.disruptions.includes(d) && effectStart(s, d) - 1e-6 > minute,
+      );
 }
 
 export interface ShipmentHold extends Hold {
