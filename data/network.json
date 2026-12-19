@@ -156,7 +156,8 @@
         "deadlineType": "hard",
         "priority": "priority",
         "divisible": true,
-        "latePenaltyPaisePerHour": 50000
+        "latePenaltyPaisePerHour": 50000,
+        "deadlineReason": "Invented for the demo: the hospital's surgical ward runs out of thermal blankets by evening, so its contract makes 16:30 a hard deadline."
       },
       {
         "id": "ORD-2",

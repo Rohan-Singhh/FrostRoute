@@ -8,8 +8,8 @@ import type {
   RecoveryOption,
   StockMove,
 } from "../../../packages/contracts/src/index";
-import { nodeName } from "../../../packages/engine/src/index";
-import { money } from "./costs";
+import { nodeName, unitsAtSite } from "../../../packages/engine/src/index";
+import { duration, money } from "./costs";
 
 /**
  * Plain-language text for a plan proposal: the stops a plan changes, the
@@ -177,4 +177,180 @@ export function stockTaken(
   return move
     ? { warehouseId: move.warehouseId, skuId: move.skuId, units: move.units }
     : null;
+}
+
+/**
+ * "Why this works": two to four facts that show a plan can really be done,
+ * all read from the plan and the run it was worked out on: the free stock a
+ * warehouse gives up, the trucks that do the work and that they are free,
+ * room at the warehouse that takes a load in, and the other deliveries.
+ * `hhmm` turns a simulation minute into a clock time.
+ */
+export function whyItWorks(
+  s: NetworkSnapshot,
+  orderId: string,
+  o: RecoveryOption,
+  hhmm: (minute: number) => string,
+): string[] {
+  const { reroutes, newShipments, stockMoves } = o.changes;
+  const others = othersText(s, orderId, o);
+  const own = s.shipments.find(
+    (x) => x.orderId === orderId && x.status !== "delivered",
+  );
+  if (!newShipments.length && !stockMoves.length) {
+    // Waiting or a detour: the truck keeps its own load.
+    const x =
+      s.shipments.find((sh) => sh.id === reroutes[0]?.shipmentId) ?? own;
+    const eta = Math.max(...o.arrivals.map((a) => a.eta));
+    const keeps = x
+      ? `${truckName(s, x.vehicleId)} keeps its ${x.quantity} cartons${
+          reroutes.length ? " and takes the new road itself" : ""
+        }, arriving at ${hhmm(eta)}.`
+      : null;
+    return [
+      "Nothing extra is used: no other truck and no stock from any warehouse.",
+      keeps,
+      others,
+    ].filter((t): t is string => t !== null);
+  }
+
+  // Each warehouse that gives up free stock, with the truck that carries it.
+  const supplies = stockMoves
+    .filter((m) => m.from === "available")
+    .map((m) => {
+      const before =
+        s.stock.find(
+          (r) => r.warehouseId === m.warehouseId && r.skuId === m.skuId,
+        )?.available ?? 0;
+      const trip = newShipments.find(
+        (x) => x.originId === m.warehouseId && !x.handoff && !x.collect,
+      );
+      return {
+        stock: `${nodeName(s, m.warehouseId)} has ${before} cartons free on the shelf; this plan takes ${m.units}, leaving ${before - m.units}.`,
+        truck: trip ? tripText(s, o, trip, hhmm) : null,
+        trip,
+      };
+    });
+  const used = new Set(supplies.map((x) => x.trip));
+  const trucks = newShipments
+    .filter((x) => !used.has(x))
+    .map((x) => tripText(s, o, x, hhmm));
+
+  // Loads a warehouse takes in: a diverted load, or one brought back.
+  const intake = [
+    ...reroutes
+      .filter((r) => r.destinationId)
+      .map((r) => ({
+        warehouseId: r.destinationId!,
+        units: s.shipments.find((x) => x.id === r.shipmentId)?.quantity ?? 0,
+        verb: r.receiveAs === "stored" ? "storing" : "taking in",
+      })),
+    ...newShipments
+      .filter((x) => !x.orderId)
+      .map((x) => ({
+        warehouseId: x.destinationId,
+        units: x.quantity,
+        verb: "taking back",
+      })),
+  ].filter(
+    (r) =>
+      r.units > 0 && s.warehouses.some((w) => w.locationId === r.warehouseId),
+  );
+  const rooms = intake.map((r) => {
+    const cap = s.warehouses.find(
+      (w) => w.locationId === r.warehouseId,
+    )!.capacityUnits;
+    const now = unitsAtSite(s, r.warehouseId);
+    const after = now + r.units;
+    const place = nodeName(s, r.warehouseId);
+    return after <= cap
+      ? `${place} has room: ${now} of its ${cap} spaces in use, ${after} after ${r.verb} the ${r.units} cartons.`
+      : `${place}: ${now} of its ${cap} spaces in use; ${r.verb} the ${r.units} cartons would make ${after}.`;
+  });
+
+  const rest = [...trucks, ...rooms, others];
+  const split = supplies.flatMap((x) =>
+    [x.stock, x.truck].filter((t): t is string => t !== null),
+  );
+  // Keep it to four lines: past that, each warehouse's stock and truck share one.
+  const lines =
+    split.length + rest.length > 4
+      ? [
+          ...supplies.map((x) =>
+            [x.stock, x.truck].filter((t) => t !== null).join(" "),
+          ),
+          ...rest,
+        ]
+      : [...split, ...rest];
+  return lines;
+}
+
+/** "Truck 2 is free at Kanpur DC (no other trip booked) and sets off at 06:00." */
+function tripText(
+  s: NetworkSnapshot,
+  o: RecoveryOption,
+  x: RecoveryOption["changes"]["newShipments"][number],
+  hhmm: (minute: number) => string,
+): string {
+  const truck = truckName(s, x.vehicleId);
+  if (x.handoff && o.pickup) {
+    const p = o.pickup;
+    return `${truck} already passes ${nodeName(s, p.hubId)} on its way to ${nodeName(s, p.carrier.destinationId)}, with room for the ${p.cargo.units} cartons.`;
+  }
+  const v = s.vehicles.find((y) => y.id === x.vehicleId);
+  const free =
+    v?.status === "idle" &&
+    v.locationId === x.originId &&
+    !s.shipments.some((y) => y.vehicleId === v.id && y.status !== "delivered");
+  const where = nodeName(s, x.originId);
+  const start = free
+    ? `${truck} is free at ${where} (no other trip booked)`
+    : `${truck} leaves ${where}`;
+  if (x.collect && o.rescue) {
+    return `${start} and reaches ${truckName(s, o.rescue.broken.vehicleId)} at ${hhmm(o.rescue.relief.arriveSiteMinute)}.`;
+  }
+  return free
+    ? `${start} and sets off at ${hhmm(x.departMinute)}.`
+    : `${start} at ${hhmm(x.departMinute)}.`;
+}
+
+/** "Jaipur store's delivery is not affected.", or which deliveries a plan makes later. */
+function othersText(
+  s: NetworkSnapshot,
+  orderId: string,
+  o: RecoveryOption,
+): string {
+  const customer = (id: string) => {
+    const order = s.orders.find((x) => x.id === id);
+    return order ? nodeName(s, order.customerId) : id;
+  };
+  const open = s.orders.filter(
+    (x) =>
+      x.id !== orderId &&
+      !s.shipments.some((y) => y.orderId === x.id && y.status === "delivered"),
+  );
+  const later = new Map<string, number>();
+  for (const a of o.arrivals) {
+    if (a.orderId !== orderId && a.eta > a.plannedEta) {
+      later.set(a.orderId, a.eta - a.plannedEta);
+    }
+  }
+  for (const a of o.approvals) {
+    if (a.orderId !== orderId && !later.has(a.orderId)) {
+      later.set(a.orderId, a.addedMinutes);
+    }
+  }
+  const hit = [...later].map(
+    ([id, minutes]) =>
+      `${customer(id)}'s delivery arrives ${duration(minutes)} later.`,
+  );
+  const fine = open.filter((x) => !later.has(x.id)).map((x) => customer(x.id));
+  const untouched =
+    fine.length === 0
+      ? null
+      : fine.length === 1
+        ? `${fine[0]}'s delivery is not affected.`
+        : `Other deliveries (${fine.join(", ")}) are not affected.`;
+  if (!hit.length) return untouched ?? "No other delivery is affected.";
+  return [...hit, untouched].filter((t) => t !== null).join(" ");
 }

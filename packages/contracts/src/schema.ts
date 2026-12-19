@@ -96,6 +96,11 @@ export const OrderSchema = z
     /** May the quantity be split across sources (CP08)? */
     divisible: z.boolean(),
     latePenaltyPaisePerHour: paise,
+    /**
+     * Why the deadline matters to the customer, in one plain sentence, shown
+     * beside the delivery rule. Optional: runs saved without it still load.
+     */
+    deadlineReason: z.string().trim().min(1).max(200).optional(),
   })
   .strict()
   .refine((o) => o.deadlineMinute > o.earliestMinute, {

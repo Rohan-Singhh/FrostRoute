@@ -9,7 +9,8 @@ import { clockAt } from "../format";
 import { eventLabel } from "../events";
 import { truckDetails } from "../places";
 import { Kpis } from "./Kpis";
-import { statusText } from "../story";
+import { statusText, stopShown } from "../story";
+import { deadlineWhy } from "../policy";
 import { dayOutcome, orderStatuses } from "../status";
 import { ActionBar, Badge, DeadlineLine, TechDetails, bigButton } from "../ui";
 
@@ -79,7 +80,9 @@ export function Live(props: {
   const decision = head?.state === "decision-needed";
   const fixed = run.receipts.length > 0;
   const until = run.clock.untilMinute;
-  const stopping = moving && until !== undefined;
+  // Only a stop the page can explain: never one for a breakdown ahead.
+  const stopping =
+    moving && until !== undefined && stopShown(statuses, impacts, until);
   // What affects the order: every event on its trip, in words that match
   // the event's kind and phase now.
   const causes = (orderId: string) =>
@@ -91,6 +94,7 @@ export function Live(props: {
   if (head && decision) {
     const i = impactOf(head.orderId)!;
     const why = causes(head.orderId);
+    const reason = deadlineWhy(live, head.orderId, run.clockStartLabel);
     banner = (
       <section
         className="rounded-3xl border border-rose-200 bg-rose-50 px-6 py-6 sm:px-7"
@@ -130,6 +134,14 @@ export function Live(props: {
             ? ""
             : " The clock is stopped while you decide: nothing moves until you choose."}
         </p>
+        {reason && (
+          <p
+            className="mt-2 text-sm text-slate-600"
+            data-testid="live-deadline-reason"
+          >
+            <b className="text-ink">{reason.heading}</b> {reason.reason}
+          </p>
+        )}
         <DeadlineLine impact={i} at={at} />
       </section>
     );
@@ -368,7 +380,7 @@ export function Live(props: {
               {outcome.finished
                 ? outcome.headline
                 : moving
-                  ? "Your plan is under way. The clock stops when the delivery arrives."
+                  ? "Your plan is under way. The clock stops when the delivery arrives, or if something new needs a decision."
                   : "The clock is on hold."}
             </p>
             <button

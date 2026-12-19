@@ -3,6 +3,7 @@ import type {
   OrderPlans,
   RecoveryOption,
 } from "../../../packages/contracts/src/index";
+import { money } from "./costs";
 import { clockAt } from "./format";
 
 /**
@@ -101,4 +102,39 @@ export function needsLateAcceptance(
   o: RecoveryOption,
 ): boolean {
   return policyFor(s, c.orderId) === "must-meet" && lateFor(o, c.orderId) > 0;
+}
+
+export interface DeadlineWhy {
+  /** "Why is 16:30 a hard deadline?" */
+  heading: string;
+  /** The customer's reason, from the order (invented demo data says so). */
+  reason: string;
+  /** "Late fee in the contract: ₹500 an hour", or null when there is none. */
+  lateFee: string | null;
+}
+
+/**
+ * Why an order's deadline matters, from the order itself, kept apart from
+ * its late fee: the fee is what a late arrival costs, the reason is why the
+ * customer cannot wait. Null when the order gives no reason.
+ */
+export function deadlineWhy(
+  s: NetworkSnapshot,
+  orderId: string,
+  clockStartLabel: string,
+): DeadlineWhy | null {
+  const o = s.orders.find((x) => x.id === orderId);
+  if (!o?.deadlineReason) return null;
+  const time = clockAt(o.deadlineMinute, clockStartLabel).replace(/ .*$/, "");
+  return {
+    heading:
+      o.deadlineType === "hard"
+        ? `Why is ${time} a hard deadline?`
+        : `Why does ${time} matter?`,
+    reason: o.deadlineReason,
+    lateFee:
+      o.latePenaltyPaisePerHour > 0
+        ? `Late fee in the contract: ${money(o.latePenaltyPaisePerHour)} an hour`
+        : null,
+  };
 }

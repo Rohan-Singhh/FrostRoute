@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { Fragment, useState, type ReactNode } from "react";
 import type {
   NetworkSnapshot,
   OrderPlans,
@@ -23,8 +23,14 @@ import type {
   PlanSelection,
   PlansState,
 } from "../panels/PlanCompare";
-import { proposalStatus, stockTaken, stopText, waitWords } from "../plans";
-import { firstChoice, needsLateAcceptance } from "../policy";
+import {
+  proposalStatus,
+  stockTaken,
+  stopText,
+  waitWords,
+  whyItWorks,
+} from "../plans";
+import { deadlineWhy, firstChoice, needsLateAcceptance } from "../policy";
 import { ActionBar, Badge, bigButton } from "../ui";
 
 const ICONS: Record<RecoveryOption["strategy"], ReactNode> = {
@@ -84,6 +90,54 @@ export function plainTitle(s: NetworkSnapshot, o: RecoveryOption): string {
         ? `Send from ${place(o.rescue.supply.warehouseId)}; ${truck(o.rescue.relief.vehicleId)} brings the stuck load back`
         : "Supply from another warehouse and bring the load back";
   }
+}
+
+/**
+ * Why the selected plan can really be done, from the plan's own figures. A
+ * late plan still "works", but only as what it uses, so it says that.
+ */
+function WhyThisWorks(props: { lines: string[]; late: boolean }) {
+  return (
+    <div
+      className="-mt-1 rounded-2xl border border-emerald-200 bg-white px-4 py-2.5"
+      data-testid="why-this-works"
+    >
+      <p className="text-xs font-bold tracking-wide text-emerald-800 uppercase">
+        {props.late ? "What this plan uses" : "Why this works"}
+      </p>
+      <ul className="mt-1 grid gap-0.5 text-[13px] leading-snug text-slate-700">
+        {props.lines.map((t) => (
+          <li key={t} className="flex gap-2">
+            <span className="text-emerald-600" aria-hidden="true">
+              ✓
+            </span>
+            <span>{t}</span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+/** Why the deadline cannot slip, kept apart from the contract's late fee. */
+function DeadlineReason(props: {
+  why: NonNullable<ReturnType<typeof deadlineWhy>>;
+}) {
+  return (
+    <div
+      className="rounded-2xl border border-line bg-white px-4 py-2.5 text-[13px] leading-snug"
+      data-testid="deadline-reason"
+    >
+      <p className="text-slate-700">
+        <b className="text-ink">{props.why.heading}</b> {props.why.reason}
+      </p>
+      {props.why.lateFee && (
+        <p className="mt-1 text-slate-500" data-testid="late-fee">
+          {props.why.lateFee}. Paying it does not excuse a late arrival.
+        </p>
+      )}
+    </div>
+  );
 }
 
 const worst = (o: RecoveryOption) =>
@@ -284,23 +338,34 @@ export function Fix(props: {
       orderIds: change.orderIds ?? acceptedIds,
       late: change.late ?? !!mine?.late,
     });
+  const why = c ? deadlineWhy(s, c.orderId, props.clockStartLabel) : null;
+  // Facts about the selected plan, from the run it was worked out on; not
+  // shown once the run has moved on and the figures may no longer hold.
+  const works =
+    c && option && status !== "run-changed"
+      ? whyItWorks(s, c.orderId, option, hhmm)
+      : [];
   const card = (o: RecoveryOption) =>
     c && (
-      <OptionCard
-        key={o.id}
-        s={s}
-        o={o}
-        picked={o.id === option?.id}
-        badge={o.id === choice?.optionId ? choice.badge : null}
-        wait={wait}
-        orderId={c.orderId}
-        penaltyFor={penaltyFor}
-        at={at}
-        onPick={() => {
-          if (o.id !== option?.id) setAccepted(null);
-          props.onSelect({ orderId: c.orderId, optionId: o.id });
-        }}
-      />
+      <Fragment key={o.id}>
+        <OptionCard
+          s={s}
+          o={o}
+          picked={o.id === option?.id}
+          badge={o.id === choice?.optionId ? choice.badge : null}
+          wait={wait}
+          orderId={c.orderId}
+          penaltyFor={penaltyFor}
+          at={at}
+          onPick={() => {
+            if (o.id !== option?.id) setAccepted(null);
+            props.onSelect({ orderId: c.orderId, optionId: o.id });
+          }}
+        />
+        {o.id === option?.id && works.length > 0 && (
+          <WhyThisWorks lines={works} late={worst(o) > 0} />
+        )}
+      </Fragment>
     );
   const whatIf = (p?.penalties.length ?? 0) > 0;
   const busy = decision.busy || props.runBusy;
@@ -415,6 +480,7 @@ export function Fix(props: {
                   {choice.rule}
                 </p>
               ))}
+            {why && <DeadlineReason why={why} />}
             {p && p.orders.length > 1 && (
               <div className="flex flex-wrap gap-2">
                 {p.orders.map((o) => {
