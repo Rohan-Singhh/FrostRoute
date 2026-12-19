@@ -7,16 +7,21 @@ import type { OrderImpact } from "../../../../packages/engine/src/index";
 import {
   RECOVERY_CONTEXT,
   dayCostWords,
+  deadlineWords,
   delayWords,
   duration,
   extraCostWords,
   money,
   orderPenalty,
+  otherDeliveries,
+  otherDeliveriesWords,
+  toRupees,
+  wholeRupees,
 } from "../costs";
 import { CostBreakdown } from "../panels/CostBreakdown";
 import { loadCosts, loadDelayCosts } from "../runStore";
 import { clockAt } from "../format";
-import { journey, tripNow, type Journey } from "../places";
+import { journey, oncePerTruck, tripNow, type Journey } from "../places";
 import { shortId, waitWords } from "../plans";
 import { dayOutcome, orderStatuses, type OrderStatus } from "../status";
 import { statusText } from "../story";
@@ -154,10 +159,56 @@ function ApprovedCosts(props: {
   );
 }
 
+/** First letter up: "No extra cost", "Not affected". */
+const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+
+/** One step of an order's comparison: a label, a figure and a short note. */
+function Step(props: {
+  label: string;
+  value: string;
+  note?: string;
+  tone?: "ok" | "bad";
+  testId?: string;
+  last?: boolean;
+}) {
+  const noteColour =
+    props.tone === "bad"
+      ? "text-rose-700"
+      : props.tone === "ok"
+        ? "text-emerald-700"
+        : "text-slate-600";
+  return (
+    <li
+      className="relative min-w-0 rounded-lg bg-slate-50 px-3 py-2"
+      data-testid={props.testId}
+    >
+      <span className="block text-xs font-bold tracking-wide text-slate-500 uppercase">
+        {props.label}
+      </span>
+      <span className="mt-0.5 block">
+        <b className="block text-ink">{props.value}</b>
+        {props.note && (
+          <span className={`block text-sm ${noteColour}`}>{props.note}</span>
+        )}
+      </span>
+      {!props.last && (
+        <span
+          className="absolute top-1/2 -right-4 hidden -translate-y-1/2 text-slate-400 sm:block"
+          aria-hidden="true"
+        >
+          →
+        </span>
+      )}
+    </li>
+  );
+}
+
 /**
  * How the day ended, honestly: one headline from the day's outcome, then per
- * order its arrival, its deadline result and its extra cost, and what
- * waiting would have given for an order that was recovered.
+ * order one compact comparison. For an order a plan recovered: what waiting
+ * would have given → what the plan gave and its deadline result → its extra
+ * cost → what it did to the other deliveries. For any other order: what
+ * happened, and what a delay cost.
  */
 function DayResult(props: {
   run: RunView;
@@ -190,6 +241,8 @@ function DayResult(props: {
     (n, o) => n + (delayOf(o)?.totalPaise ?? 0),
     0,
   );
+  // Orders a plan changed without recovering them, by the whole day's plans.
+  const movedByPlans = otherDeliveries(run.receipts);
   return (
     <section
       className={`rounded-2xl border p-6 ${good ? "border-emerald-300 bg-emerald-50" : "border-rose-300 bg-rose-50"}`}
@@ -222,6 +275,8 @@ function DayResult(props: {
             : undefined;
           const done =
             o.state === "delivered-on-time" || o.state === "delivered-late";
+          const delay = delayOf(o);
+          const moved = movedByPlans.find((m) => m.orderId === o.orderId);
           return (
             <li
               key={o.orderId}
@@ -233,26 +288,108 @@ function DayResult(props: {
                 <b className="text-ink">{props.customer(o.orderId)}</b>
                 <Badge tone={o.tone}>{statusText(o)}</Badge>
               </div>
-              <p className="mt-1 text-sm text-slate-600">
-                {done
-                  ? `Arrived ${hhmm(o.eta)}`
-                  : o.state === "not-delivered"
-                    ? "Not delivered today"
-                    : `Arrives ${hhmm(o.eta)}`}{" "}
-                · deadline {hhmm(o.deadlineMinute)} ·{" "}
-                {delayOf(o) ? delayWords(delayOf(o)!) : extraCostWords(cost)}
-                {partial ? " + costs not priced yet" : ""}
-              </p>
-              {waiting && (
+              {mine.length > 0 ? (
+                <ol
+                  className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4 sm:gap-8"
+                  data-testid={`compare-${o.orderId}`}
+                  data-recovered="true"
+                >
+                  <Step
+                    label="Without recovery"
+                    value={waiting ? hhmm(waiting.eta) : "Not known here"}
+                    note={
+                      waiting
+                        ? waiting.minutesLate > 0
+                          ? `${duration(waiting.minutesLate)} late`
+                          : "on time"
+                        : "saved only in the browser that approved"
+                    }
+                    tone={
+                      waiting
+                        ? waiting.minutesLate > 0
+                          ? "bad"
+                          : "ok"
+                        : undefined
+                    }
+                    testId={waiting ? "without-recovery" : undefined}
+                  />
+                  <Step
+                    label="With the approved plan"
+                    value={
+                      done
+                        ? hhmm(o.eta)
+                        : o.state === "not-delivered"
+                          ? "Not delivered"
+                          : `Arrives ${hhmm(o.eta)}`
+                    }
+                    note={
+                      done
+                        ? deadlineWords(
+                            {
+                              delivered: true,
+                              minutesLate: o.minutesLate,
+                              deadlineMinute: o.deadlineMinute,
+                            },
+                            hhmm,
+                          )
+                        : o.state === "not-delivered"
+                          ? `missed ${hhmm(o.deadlineMinute)}`
+                          : `deadline ${hhmm(o.deadlineMinute)}`
+                    }
+                    tone={
+                      done && o.minutesLate === 0
+                        ? "ok"
+                        : done || o.state === "not-delivered"
+                          ? "bad"
+                          : undefined
+                    }
+                    testId="with-recovery"
+                  />
+                  <Step
+                    label="Extra cost"
+                    value={
+                      toRupees(cost) > 0
+                        ? wholeRupees(cost)
+                        : sentence(extraCostWords(cost))
+                    }
+                    note={partial ? "+ costs not priced yet" : undefined}
+                    testId="recovery-cost"
+                  />
+                  <Step
+                    label="Other deliveries"
+                    value={sentence(
+                      otherDeliveriesWords(
+                        otherDeliveries(mine),
+                        props.customer,
+                        hhmm,
+                      ),
+                    )}
+                    testId="other-deliveries"
+                    last
+                  />
+                </ol>
+              ) : (
                 <p
                   className="mt-1 text-sm text-slate-600"
-                  data-testid="without-recovery"
+                  data-testid={`compare-${o.orderId}`}
+                  data-recovered="false"
                 >
-                  Without recovery: arrives {hhmm(waiting.eta)},{" "}
-                  {waiting.minutesLate > 0
-                    ? `${duration(waiting.minutesLate)} late`
-                    : "on time"}
-                  .
+                  {done
+                    ? `Arrived ${hhmm(o.eta)} · ${deadlineWords(
+                        {
+                          delivered: true,
+                          minutesLate: o.minutesLate,
+                          deadlineMinute: o.deadlineMinute,
+                        },
+                        hhmm,
+                      )}`
+                    : o.state === "not-delivered"
+                      ? `Not delivered today · deadline ${hhmm(o.deadlineMinute)}`
+                      : `Arrives ${hhmm(o.eta)} · deadline ${hhmm(o.deadlineMinute)}`}{" "}
+                  · {delay ? delayWords(delay) : extraCostWords(cost)}
+                  {moved
+                    ? ` · another order's plan made it ${duration(moved.after - moved.before)} ${moved.after > moved.before ? "later" : "earlier"}`
+                    : ""}
                 </p>
               )}
             </li>
@@ -368,6 +505,8 @@ export function Decisions(props: {
     });
   }
   rows.sort((a, b) => a.minute - b.minute || Number(a.final) - Number(b.final));
+  // A truck carrying a handed-over load as well as its own shows each step once.
+  const feed = oncePerTruck(rows);
 
   const mine = props.impacts.filter((i) => orderIds.includes(i.orderId));
   const main = mine[0];
@@ -481,7 +620,7 @@ export function Decisions(props: {
             className="mt-4 rounded-2xl border border-rose-300 bg-rose-50 p-4 text-rose-800"
             data-testid="still-at-risk"
           >
-            Another delivery is still going to be late. Fix it next.
+            Something new puts a delivery at risk. Choose a fix.
           </p>
         )}
 
@@ -522,7 +661,7 @@ export function Decisions(props: {
             <p className="mb-4 text-xs font-bold tracking-wide text-slate-500 uppercase">
               {delivered ? "What happened" : "Live, step by step"}
             </p>
-            <Feed rows={rows} minute={minute} hhmm={hhmm} />
+            <Feed rows={feed} minute={minute} hhmm={hhmm} />
             {r && (
               <ApprovedCosts
                 receiptId={r.receiptId}

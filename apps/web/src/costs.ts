@@ -1,4 +1,5 @@
 import {
+  type ApprovalReceipt,
   BreakdownOpsSchema,
   RateCardSchema,
   RoadStretchesSchema,
@@ -406,9 +407,89 @@ export function dayCostWords(
   }
   const plans =
     recoveryPaise > 0
-      ? `Recovery spending: ${wholeRupees(recoveryPaise)}`
+      ? `Approved plans: ${wholeRupees(recoveryPaise)} extra`
       : `Recovery plans: ${wholeRupees(-recoveryPaise)} less than the original plan`;
   return delay
     ? `${plans}. Delays without a plan: ${wholeRupees(delayPaise)}.`
     : `${plans}.`;
+}
+
+/** Minutes to "HH:MM" on the run's clock. */
+export type ClockText = (minute: number) => string;
+
+/** "17:33, 1 h 3 min late" or "14:08, on time": an arrival and its lateness. */
+export function arrivalWords(
+  eta: number,
+  minutesLate: number,
+  hhmm: ClockText,
+): string {
+  return `${hhmm(eta)}, ${minutesLate > 0 ? `${duration(minutesLate)} late` : "on time"}`;
+}
+
+/**
+ * The deadline result of an order as the day ended: "met 16:30",
+ * "1 h 6 min late, missed 16:30", or "not delivered today".
+ */
+export function deadlineWords(
+  o: { delivered: boolean; minutesLate: number; deadlineMinute: number },
+  hhmm: ClockText,
+): string {
+  if (!o.delivered) return "not delivered today";
+  return o.minutesLate > 0
+    ? `${duration(o.minutesLate)} late, missed ${hhmm(o.deadlineMinute)}`
+    : `met ${hhmm(o.deadlineMinute)}`;
+}
+
+/** Another order whose arrival an approved plan changed. */
+export interface OtherDelivery {
+  orderId: string;
+  /** Its arrival without the plan. */
+  before: number;
+  /** Its arrival with the plan. */
+  after: number;
+  /** Minutes past its deadline with the plan. */
+  minutesLate: number;
+}
+
+/**
+ * The orders that approved plans changed without recovering them (a passing
+ * truck's own load, say): from each receipt's arrivals as checked at
+ * approval, the arrival without the plans against the arrival with them.
+ * Orders whose arrival did not move in the end are left out.
+ */
+export function otherDeliveries(
+  receipts: readonly Pick<ApprovalReceipt, "orderIds" | "arrivals">[],
+): OtherDelivery[] {
+  const out = new Map<string, OtherDelivery>();
+  for (const r of receipts) {
+    for (const a of r.arrivals) {
+      if (r.orderIds.includes(a.orderId) || a.eta === a.plannedEta) continue;
+      const earlier = out.get(a.orderId);
+      out.set(a.orderId, {
+        orderId: a.orderId,
+        before: earlier?.before ?? a.plannedEta,
+        after: a.eta,
+        minutesLate: a.minutesLate,
+      });
+    }
+  }
+  return [...out.values()].filter((c) => c.after !== c.before);
+}
+
+/**
+ * "not affected", or which other orders changed and how:
+ * "Agra cold store 25 min later (14:33, on time)".
+ */
+export function otherDeliveriesWords(
+  changes: readonly OtherDelivery[],
+  customer: (orderId: string) => string,
+  hhmm: ClockText,
+): string {
+  if (!changes.length) return "not affected";
+  return changes
+    .map((c) => {
+      const diff = c.after - c.before;
+      return `${customer(c.orderId)} ${duration(diff)} ${diff > 0 ? "later" : "earlier"} (${arrivalWords(c.after, c.minutesLate, hhmm)})`;
+    })
+    .join("; ");
 }
