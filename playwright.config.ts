@@ -15,7 +15,8 @@ export default defineConfig({
   timeout: 240_000,
   expect: { timeout: 30_000 },
   workers: 1,
-  reporter: "list",
+  // On CI, also write an HTML report: the workflow keeps it when a test fails.
+  reporter: process.env.CI ? [["list"], ["html", { open: "never" }]] : "list",
   use: { baseURL: hosted ?? local, trace: "off" },
   projects: [
     { name: "desktop", use: { viewport: { width: 1440, height: 900 } } },

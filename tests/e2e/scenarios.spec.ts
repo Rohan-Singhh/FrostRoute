@@ -71,6 +71,18 @@ test("S1 guided fog: paused at 05:00, cheapest on-time plan first, approve, all 
     timeout: 60_000,
   });
   await expect(resultFor(page, HOSPITAL)).toContainText("Delivered on time");
+  // One comparison: waiting → the plan → its cost → the other deliveries.
+  const compare = page.getByTestId("compare-ORD-1");
+  await expect(compare).toHaveAttribute("data-recovered", "true");
+  await expect(compare.getByTestId("without-recovery")).toContainText("17:33");
+  await expect(compare.getByTestId("without-recovery")).toContainText(
+    "1 h 3 min late",
+  );
+  await expect(compare.getByTestId("with-recovery")).toContainText("met 16:30");
+  await expect(compare.getByTestId("recovery-cost")).toContainText("₹22,540");
+  await expect(compare.getByTestId("other-deliveries")).toContainText(
+    "Not affected",
+  );
   // The story stops when the deliveries are in: the last one at 14:08.
   await expectClockHeld(page, at("14:08"), 1_500);
 });
@@ -90,6 +102,11 @@ test("S2 fog, continue without intervention: delivered late by 1 h 3 min, replay
   await expect(hospital).toHaveAttribute("data-state", "delivered-late");
   await expect(hospital).toContainText("Delivered late (by 1 h 3 min)");
   await expect(hospital).toContainText("Arrived 17:33");
+  await expect(page.getByTestId("compare-ORD-1")).toHaveAttribute(
+    "data-recovered",
+    "false",
+  );
+  await expect(hospital).toContainText("1 h 3 min late, missed 16:30");
   await expect(page.locator("body")).not.toContainText(/no harm/i);
   // Doing nothing is not free: the delay's cost, penalty included.
   await expect(page.getByTestId("day-cost")).toHaveText(
@@ -122,7 +139,9 @@ test("S3 clear day: no decision, all deliveries on time", async ({ page }) => {
 
   await expectStep(page, 5, 60_000);
   await expect(headline(page)).toHaveText("All deliveries on time");
-  await expect(resultFor(page, HOSPITAL)).toContainText("Arrived 15:36");
+  await expect(resultFor(page, HOSPITAL)).toContainText(
+    "Arrived 15:36 · met 16:30 · no extra cost",
+  );
   await expect(page.locator("[data-state=delivered-late]")).toHaveCount(0);
 });
 
@@ -180,7 +199,7 @@ test("S6 light fog and the speed limit: both labelled, 25 min late", async ({
   await expect(atRisk(page)).not.toContainText("Thick fog");
 });
 
-test("S7 engine failure: expected before, stopped during, never fog", async ({
+test("S7 engine failure: unseen before it happens, stopped when it does, never fog", async ({
   page,
 }) => {
   await startRun(page);
@@ -188,19 +207,21 @@ test("S7 engine failure: expected before, stopped during, never fog", async ({
   await customise(page);
   await choose(page, "breakdown-cause", /^Engine or clutch failure/);
   // Kannauj, at 13:00: the run plays 8 real seconds before it, long enough
-  // to read the "expected" phase.
+  // to check that nothing gives it away.
   await choose(page, "breakdown-place", /^Kannauj · 13:00$/);
   await startDay(page);
 
-  const expected = page.getByTestId("trouble-expected");
-  await expect(expected).toContainText("Trouble expected at 13:00");
-  await expect(expected).toContainText(
-    "Truck 1 is expected to break down at Kannauj at 13:00 (engine or clutch failure)",
+  // On the way, the day looks normal: no warning, no label, no stop named.
+  await expect(page.getByTestId("day-running")).toHaveText(
+    "The day runs at one hour a second.",
   );
-  await expect(disruptions(page)).toContainText(
-    "Breakdown expected at Kannauj, 13:00",
+  await expect(page.getByTestId("trouble-expected")).toHaveCount(0);
+  await expect(page.getByTestId("decision-banner")).toHaveCount(0);
+  await expect(page.locator("body")).not.toContainText(
+    /expected to break down|Breakdown expected|engine or clutch/i,
   );
-  await expect(expected).not.toContainText(/fog/i);
+  await expect(page.getByTestId("truck-TRK-1")).not.toContainText(/broken/);
+  expect(await shownMinute(page)).toBeLessThan(480);
 
   await expect(decision(page)).toHaveText("Decision needed at 13:00");
   await expect(atRisk(page)).toContainText(
@@ -208,6 +229,9 @@ test("S7 engine failure: expected before, stopped during, never fog", async ({
   );
   await expect(disruptions(page)).toContainText(
     "Truck 1 stopped: engine or clutch failure",
+  );
+  await expect(page.getByTestId("events")).toContainText(
+    "Breakdown reported. Truck 1 stopped at Kannauj: engine or clutch failure",
   );
   await expect(page.getByTestId("truck-TRK-1")).toContainText(
     "broken down at Kannauj",
@@ -218,7 +242,7 @@ test("S7 engine failure: expected before, stopped during, never fog", async ({
   }
 });
 
-test("S8 tyre burst and a pile-up: both labelled, the arrival recalculated", async ({
+test("S8 pile-up at 05:00, tyre burst later: decide for the pile-up, then again when the tyre bursts", async ({
   page,
 }) => {
   await startRun(page);
@@ -226,41 +250,46 @@ test("S8 tyre burst and a pile-up: both labelled, the arrival recalculated", asy
   await customise(page);
   await tap(page.getByTestId("belt-FOG-YEW").locator("label"));
   await choose(page, "how-FOG-YEW", /^Pile-up: road closed$/);
-  await choose(page, "hours-FOG-YEW", /^6 hours$/);
+  await choose(page, "hours-FOG-YEW", /^4 hours$/);
   await expect(page.getByTestId("weather-summary")).toContainText(
     "2 things go wrong",
   );
   await startDay(page);
 
-  // The pile-up has closed the road now; the tyre bursts later.
+  // At 05:00 only the pile-up is known: the tyre burst has not happened.
   await expect(decision(page)).toHaveText("Decision needed at 05:00");
-  await expect(atRisk(page)).toContainText("closed by a pile-up until 11:00");
-  await expect(atRisk(page)).toContainText(
-    "Truck 1 is expected to break down at Jewar at 06:33 (tyre burst)",
-  );
+  await expect(atRisk(page)).toContainText("closed by a pile-up until 09:00");
   await expect(disruptions(page)).toContainText(
-    "Closed by a pile-up until 11:00",
+    "Closed by a pile-up until 09:00",
   );
-  await expect(disruptions(page)).toContainText(
-    "Breakdown expected at Jewar, 06:33",
+  await expect(page.locator("body")).not.toContainText(
+    /tyre|break down|breakdown expected/i,
   );
-  // Repaired at 09:03, the truck still waits for the road until 11:00:
-  // 20:03, not 18:06 as with the tyre burst alone.
+  // Truck 1 waits at Jewar for the road: 18:03, not the 18:06 the tyre
+  // burst will make it.
   await expect(page.getByTestId("situation")).toContainText(
-    "They now arrive at 20:03",
+    "They now arrive at 18:03",
   );
-  await expect(page.getByTestId("minutes-late")).toHaveText("3 h 33 min late");
-  await expect(page.getByTestId("deadline-line")).toContainText(
-    "planned 15:36",
-  );
+  await expect(page.getByTestId("minutes-late")).toHaveText("1 h 33 min late");
   await expect(atRisk(page)).not.toContainText(/fog/i);
 
-  // Waiting means the repair and then the closed road; no reason blames fog.
+  // No rescue of a broken-down truck is offered before it breaks down.
   await tap(page.getByTestId("open-plans"));
+  await expectStep(page, 4);
   await expect(page.locator("[data-option]").first()).toBeVisible();
-  await expect(page.locator("body")).toContainText(
-    "Wait for the repair and the road to open",
-  );
+  await expect(page.getByTestId("plan-row-rescue")).toHaveCount(0);
+  await tap(page.getByTestId("plan-row-wait"));
+  await approvePicked(page);
+  await expectStep(page, 5);
+
+  // 06:33: the tyre bursts, the arrival slips past what was approved, and
+  // the clock stops for a second decision.
+  await expect(page.getByTestId("fix-next")).toBeVisible({ timeout: 60_000 });
+  expect(await shownMinute(page)).toBe(93);
+  await tap(page.getByTestId("fix-next"));
+  await expectStep(page, 4);
+  await expect(page.getByTestId("plan-row-rescue").first()).toBeVisible();
+  await expect(page.locator("body")).toContainText("tyre burst");
   await expect(page.locator("body")).not.toContainText("fog has closed");
 });
 
@@ -303,6 +332,10 @@ test("S9 dead battery at Lucknow: no plan meets 16:30, approving needs the accep
   await expect(resultFor(page, HOSPITAL)).toContainText(
     "Delivered late (by 1 h 6 min)",
   );
+  // Approved, but still late: the comparison says so plainly.
+  await expect(
+    page.getByTestId("compare-ORD-1").getByTestId("with-recovery"),
+  ).toContainText("1 h 6 min late, missed 16:30");
 });
 
 test("S10 competing order: refused, fresh plans, nothing selected, approve disabled until a choice", async ({
